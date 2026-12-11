@@ -233,6 +233,13 @@ the same check over the library and reports mismatches; `--remove` moves them in
 one section (repeatable), and `--no-refs` leaves out the reference list. PDF text
 is cleaned of HAL cover pages and "Downloaded from ..." watermarks.
 
+**Reading a local file.** `paper read ./manuscript.pdf` (or an `.epub`) converts a file on
+disk with the same pipeline, and takes the same options. It makes no network requests (no
+metadata lookup or title search), so it suits a manuscript under review or an unpublished
+draft. The file is not added to the library: its text and figures are kept in a cache in
+the state directory (`local-files/`, the 50 files read most recently). An argument that
+looks like a path but names no file is an error, not a title to search for.
+
 ### Claude Code on the web
 
 Cloud sessions start in a fresh container, so `paper` has to be installed each time. In the
@@ -265,7 +272,7 @@ them at your own machine with `paper get --from missing.tsv`.
 | command | |
 | --- | --- |
 | `paper get ID...` | download into the library (`--from FILE`, `--key`, `--export DIR`, `--all-chapters`, `--force`, `--no-browser`, `--visible`) |
-| `paper read ID` | print the text, fetching first if needed (`--pages 1-3,7`, `--sections`, `--section NAME or NUMBER`, `--no-refs`, `--figures`) |
+| `paper read ID` | print the text, fetching first if needed; ID can also be a local PDF or EPUB file, read without network requests (`--pages 1-3,7`, `--sections`, `--section NAME or NUMBER`, `--no-refs`, `--figures`) |
 | `paper figures ID...` | list a paper's figure and table images; extract them for papers stored earlier (`--all`, `--rebuild`) |
 | `paper add FILE [ID]` | register a PDF you downloaded yourself, with its metadata |
 | `paper bib ID...` | BibTeX entries |

@@ -53,6 +53,7 @@ version for fixes.
 | `fetch.py` | the pipeline: candidate order, attempts, browser retries, unfinished human checks, failure reason and hints |
 | `verify.py` | is a document the requested paper: DOI, arXiv id or PMCID, or most title words, on its first pages |
 | `extract.py` | PDF to text (pypdfium2; drops HAL and JSTOR cover pages, watermarks and JSTOR footers, joins exponents, bookmarks as headings), joining a book's chapter PDFs, and JATS to Markdown |
+| `local.py` | PDF or EPUB bytes to text, figures and title (shared with `fetch.py`); `paper read FILE` with no network requests, cached in the state directory |
 | `epub.py` | EPUB books: package metadata, the spine's XHTML to Markdown (headings, page markers, formulas as LaTeX, images), the opening text for the download check |
 | `figures.py` | figure and table images: caption-anchored crops (PyMuPDF), whole-page renders (pypdfium2), markers |
 | `html_paper.py` | arXiv's LaTeXML HTML to Markdown (headings, `$LaTeX$`, tables, figure markers) |
