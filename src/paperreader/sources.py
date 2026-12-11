@@ -18,7 +18,7 @@ from .identifiers import (
     normalize_isbn,
     osf_from_url,
 )
-from .models import Candidate, Paper
+from .models import BOOK_TYPES, Candidate, Paper
 
 OPENALEX = "https://api.openalex.org/works"
 UNPAYWALL = "https://api.unpaywall.org/v2"
@@ -365,7 +365,6 @@ def _date_year(d: dict | None) -> int | None:
     return parts[0] if parts and isinstance(parts[0], int) else None
 
 
-BOOK_TYPES = ("book", "monograph", "edited-book", "reference-book")
 CHAPTER_TYPES = ("book-chapter", "book-section", "book-part", "reference-entry")
 
 

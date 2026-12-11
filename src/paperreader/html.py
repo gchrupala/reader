@@ -17,6 +17,7 @@ class PageInfo:
     meta: dict[str, list[str]] = field(default_factory=dict)
     pdf_links: list[str] = field(default_factory=list)  # <link rel=alternate type=application/pdf>
     locations: list[str] = field(default_factory=list)  # the platforms a Crossref chooser page lists
+    epub_links: list[str] = field(default_factory=list)  # links to an EPUB in the page body (books), absolute
 
     def first(self, name: str) -> str | None:
         values = self.meta.get(name)
@@ -112,7 +113,20 @@ def parse_page(html: str, url: str) -> PageInfo:
         info.pdf_links.append(pdf)
     if is_chooser(url):
         info.locations = [unescape(u) for u in CHOOSER_LINK_RE.findall(html)]
+    for link in EPUB_LINK_RE.findall(html):
+        if (absolute := urljoin(url, unescape(link))) not in info.epub_links:
+            info.epub_links.append(absolute)
     return info
+
+
+# Where a platform sends a download the institution has no licence for: De Gruyter Brill's
+# /unauthorizedDownload/<doi>?countDenial=true (11 December 2026, a Princeton UP book shown as "Unlicensed").
+# It serves AWS WAF's challenge there, which is no human check worth waiting for.
+NOT_LICENSED_RE = re.compile(r"/unauthorizedDownload/", re.IGNORECASE)
+
+# A book's EPUB: Springer's "Download book EPUB" (/download/epub/<doi>.epub), De Gruyter Brill's
+# "Download eBook (EPUB)" (/document/doi/<doi>/epub?licenseType=restricted).
+EPUB_LINK_RE = re.compile(r"""<a\b[^>]*?\bhref=["']([^"'#]*?(?:\.epub|/epub)(?:\?[^"'#]*)?)["']""", re.IGNORECASE)
 
 
 # A DOI that several platforms host (a book on the publisher's site and on JSTOR, say) resolves to

@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field, replace
 from .identifiers import Identifier, arxiv_base
 
 ID_FIELDS = ("doi", "arxiv", "pmid", "pmcid", "acl", "openreview", "osf")
+BOOK_TYPES = ("book", "monograph", "edited-book", "reference-book")  # Crossref's types for a whole book
 
 
 @dataclass

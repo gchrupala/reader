@@ -28,6 +28,7 @@ finds nothing, tell the user; the README of https://github.com/gchrupala/reader 
 | find a DOI by keywords or title | `paper search <words> -n 5` |
 | metadata and candidate locations, no download | `paper resolve <id>` |
 | a book's chapters, with their DOIs | `paper chapters <book id>` |
+| a whole book that comes only chapter by chapter (when the user asks for the whole book) | `paper get --all-chapters <book id>` |
 | BibTeX | `paper bib <id> ...` |
 | what is in the library | `paper list` |
 | papers that failed and need a person | `paper pending` |
@@ -40,12 +41,16 @@ library key. `--json` on `get`, `resolve`, `chapters`, `search` and `list` gives
 
 - For a long paper, read `--sections` first, then the sections you need, rather than the whole text.
   `--section` also takes a number (`--section 2.4`, `--section 3`).
-- Books: `paper get <book id>` stores the whole book when its platform gives one PDF (Springer, De
-  Gruyter). Its headings come from the PDF's bookmarks, so `--sections` lists the chapters: read
-  those you need. Other platforms (JSTOR, and typically Oxford, Cambridge, Wiley, ...) give a book
-  only chapter by chapter: then `get` fails with a hint, `paper chapters <book id>` lists the chapter DOIs, and you
-  fetch only the chapters you need, each its own library entry. Do not fetch every chapter of a book
-  without the user asking for it.
+- Books: `paper get <book id>` stores the whole book when its platform gives it in one file: the EPUB
+  where there is one (Springer, De Gruyter), else the PDF. Its headings come from the EPUB or the PDF's
+  bookmarks, so `--sections` lists the chapters: read those you need. Other platforms (JSTOR, and
+  typically Oxford, Cambridge, Wiley, ...) give a book only chapter by chapter: then `get` fails with a
+  hint, `paper chapters <book id>` lists the chapter DOIs, and you fetch only the chapters you need, each
+  its own library entry. When the user asks for the whole book, `paper get --all-chapters <book id>`
+  fetches every chapter from one platform and joins them into one PDF stored under the book (each
+  chapter stays in the library too). It keeps to the hourly limits: a long book may stop partway with
+  a reason saying how many chapters it got; run the same command later to finish. Do not use
+  `--all-chapters` unless the user asked for the whole book.
 - Figures and tables are image files: open them with the Read tool to look at them.
 - Superscripts and subscripts are written `^{...}` and `_{...}` (`10^{−4}`, `K_δ`).
 - Check equations and tables before you rely on them (see below).

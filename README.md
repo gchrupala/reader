@@ -43,15 +43,27 @@ Crossref's chooser page; each platform it lists is tried in turn.
 ## Books
 
 A book is found by its DOI or ISBN (`paper get isbn:978-0-691-23624-7`; Crossref gives the DOI).
-Where the platform offers the whole book as one PDF (Springer, De Gruyter), that is what is stored,
-and the headings of its text come from the PDF's bookmarks, so `paper read <book> --sections` lists
-the chapters and `--section 3` prints one.
+Where the platform offers the whole book in one file, that is what is stored: the EPUB if there is
+one (Springer's "Download book EPUB", De Gruyter's "Download eBook (EPUB)"), else the PDF. The headings
+of the text come from the EPUB, or from the PDF's bookmarks, so `paper read <book> --sections` lists
+the chapters and `--section 3` prints one. An EPUB's text keeps its formulas as LaTeX and its images in
+the figures folder, and has `<!-- page N -->` markers where the publisher kept the print page numbers.
 
 Many platforms give a book only chapter by chapter (JSTOR does; so, typically, do Oxford, Cambridge,
 Taylor & Francis, Wiley and Elsevier). Then `paper get` fails with a hint, and `paper chapters <book>` lists the chapters with
 their DOIs (from Crossref, per platform); fetch the ones you need with `paper get`. Each chapter is
-its own library entry, with the book as its venue. Downloading every chapter of a book is left to
-you, on purpose: it is the kind of bulk download publishers watch for.
+its own library entry, with the book as its venue.
+
+`paper get --all-chapters <book>` fetches the whole book that way: every chapter from the first
+platform that gives them (it tries one chapter with Arabic page numbers first, since front matter is
+often free where chapters are not), joined into one PDF stored under the book, with a heading per
+chapter (and bookmarks in the PDF when PyMuPDF is installed). JSTOR's cover pages are left out of the
+joined PDF; its "This content downloaded from ..." footers are left out of the text. Each chapter
+stays in the library as well. The download keeps to the per-host limits (at most 60 requests an
+hour by default), so a long book can stop partway with a message saying how many chapters it got;
+running the same command later fetches the rest, since chapters already in the library are not
+fetched again. Bulk chapter downloads are the kind publishers watch for: use it for books you mean
+to read, not to collect.
 
 When the institution has no licence for a book on a platform (De Gruyter shows "Unlicensed"), the
 failure says so. DRM-protected ebooks (ProQuest Ebook Central, EBSCO) are not supported.
@@ -252,7 +264,7 @@ them at your own machine with `paper get --from missing.tsv`.
 
 | command | |
 | --- | --- |
-| `paper get ID...` | download into the library (`--from FILE`, `--key`, `--export DIR`, `--force`, `--no-browser`, `--visible`) |
+| `paper get ID...` | download into the library (`--from FILE`, `--key`, `--export DIR`, `--all-chapters`, `--force`, `--no-browser`, `--visible`) |
 | `paper read ID` | print the text, fetching first if needed (`--pages 1-3,7`, `--sections`, `--section NAME or NUMBER`, `--no-refs`, `--figures`) |
 | `paper figures ID...` | list a paper's figure and table images; extract them for papers stored earlier (`--all`, `--rebuild`) |
 | `paper add FILE [ID]` | register a PDF you downloaded yourself, with its metadata |
