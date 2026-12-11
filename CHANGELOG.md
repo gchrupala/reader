@@ -6,6 +6,10 @@ Changes not yet in a release are listed under "Unreleased".
 
 ## Unreleased
 
+## 0.3.0 (2026-12-11)
+
+Whole books.
+
 - Books come as EPUB where the platform offers one: Springer's EPUB (by URL, for a book), or an EPUB linked from a
   book's page (De Gruyter). The EPUB is stored; its text has the book's headings, formulas as LaTeX, its images in
   the figures folder, and page markers where the publisher kept the print page numbers.
