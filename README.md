@@ -8,7 +8,7 @@ $ paper get 10.18653/v1/2020.acl-main.1 arXiv:1706.03762 pmid:17375194
 $ paper read 10.1038/nature14539 --pages 1-3
 ```
 
-You give it a DOI, arXiv id, PMID/PMCID, ACL Anthology id, OpenReview id, OSF id, URL or exact title.
+You give it a DOI, arXiv id, PMID/PMCID, ACL Anthology id, OpenReview id, OSF id, ISBN, URL or exact title.
 It finds a copy, downloads it into `~/papers`, and writes next to it a Markdown
 text version (with `<!-- page N -->` markers for PDFs), a JSON metadata sidecar, and
 a folder with an image of each figure and table, linked from the text where it appears.
@@ -37,6 +37,25 @@ It tries the cheapest and most polite route first and stops at the first that wo
 
 `paper resolve <id>` shows the candidates without downloading anything.
 
+A DOI that several platforms host (a book on the publisher's site and on JSTOR, say) leads to
+Crossref's chooser page; each platform it lists is tried in turn.
+
+## Books
+
+A book is found by its DOI or ISBN (`paper get isbn:978-0-691-23624-7`; Crossref gives the DOI).
+Where the platform offers the whole book as one PDF (Springer, De Gruyter), that is what is stored,
+and the headings of its text come from the PDF's bookmarks, so `paper read <book> --sections` lists
+the chapters and `--section 3` prints one.
+
+Many platforms give a book only chapter by chapter (JSTOR does; so, typically, do Oxford, Cambridge,
+Taylor & Francis, Wiley and Elsevier). Then `paper get` fails with a hint, and `paper chapters <book>` lists the chapters with
+their DOIs (from Crossref, per platform); fetch the ones you need with `paper get`. Each chapter is
+its own library entry, with the book as its venue. Downloading every chapter of a book is left to
+you, on purpose: it is the kind of bulk download publishers watch for.
+
+When the institution has no licence for a book on a platform (De Gruyter shows "Unlicensed"), the
+failure says so. DRM-protected ebooks (ProQuest Ebook Central, EBSCO) are not supported.
+
 ## What the text looks like
 
 The best source for reading is used where there is one:
@@ -48,7 +67,8 @@ The best source for reading is used where there is one:
   Maths is LaTeX: the publisher's where it includes some, otherwise its MathML converted
   to LaTeX (with [mathml-to-latex](https://github.com/asnunes/py-mathml-to-latex)).
 - **Everything else** is text from the PDF, page by page, cleaned of cover pages and
-  watermarks. Its headings are guessed for `paper read --sections`. Equations and tables
+  watermarks. Its headings come from the PDF's bookmarks when it has them (books, most LaTeX
+  papers), and are guessed otherwise, for `paper read --sections`. Equations and tables
   in PDF text are unreliable: exponents, fractions and table columns are lost. The table
   images and the PDF itself are the reference.
 
@@ -111,7 +131,7 @@ To reuse the logins of your everyday Chrome instead, start it with
 Many publisher sites sit behind Cloudflare or similar checks that reject scripts.
 The tool deals with them like this:
 
-- Plain HTTP requests identify themselves honestly (`paperreader/0.1 (+repo; mailto:you)`).
+- Plain HTTP requests identify themselves honestly (`paperreader/<version> (+repo; mailto:you)`).
   Some publishers serve PDFs to that but block clients that pretend to be a browser.
 - The browser fallback is a real browser. In the default `mode = "auto"` it runs
   headless, and when a site shows a human check it opens a visible window and waits
@@ -164,7 +184,7 @@ the text; open them to look at them (`paper read <id> --figures` lists them).
 If `get` fails, report its reason to me instead of looking for other copies.
 ```
 
-`--json` on `get`, `resolve`, `search` and `list` gives machine-readable output,
+`--json` on `get`, `resolve`, `chapters`, `search` and `list` gives machine-readable output,
 including every attempt and hint when a download fails.
 
 **Batches and your own keys.** A project that cites papers by its own keys can
@@ -233,12 +253,13 @@ them at your own machine with `paper get --from missing.tsv`.
 | command | |
 | --- | --- |
 | `paper get ID...` | download into the library (`--from FILE`, `--key`, `--export DIR`, `--force`, `--no-browser`, `--visible`) |
-| `paper read ID` | print the text, fetching first if needed (`--pages 1-3,7`, `--sections`, `--section NAME`, `--no-refs`, `--figures`) |
+| `paper read ID` | print the text, fetching first if needed (`--pages 1-3,7`, `--sections`, `--section NAME or NUMBER`, `--no-refs`, `--figures`) |
 | `paper figures ID...` | list a paper's figure and table images; extract them for papers stored earlier (`--all`, `--rebuild`) |
 | `paper add FILE [ID]` | register a PDF you downloaded yourself, with its metadata |
 | `paper bib ID...` | BibTeX entries |
 | `paper pending` | papers that need a person (`--retry`, `--tsv`, `--json`, `--clear`) |
 | `paper resolve ID` | metadata and candidate URLs, no download |
+| `paper chapters BOOK` | a book's chapters with their DOIs, per platform (`--json`) |
 | `paper search WORDS` | find papers by title/keywords |
 | `paper list` | the library |
 | `paper verify [ID...]` | check that stored documents are the papers they are stored as (`--remove`, `--json`) |

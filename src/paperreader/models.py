@@ -21,6 +21,7 @@ class Paper:
     openreview: str | None = None
     osf: str | None = None  # OSF preprint (PsyArXiv, SocArXiv, ...) or file id
     url: str | None = None  # a URL the user gave that is not one of the ids above
+    isbn: list[str] = field(default_factory=list)  # a book's ISBN-13s (print, electronic); not a chapter's
     # Publication details, from Crossref, for citations.
     pub_type: str | None = None  # Crossref type: journal-article, proceedings-article, posted-content, ...
     volume: str | None = None
@@ -33,6 +34,8 @@ class Paper:
         p = cls()
         if ident.kind == "url":
             p.url = ident.value
+        elif ident.kind == "isbn":
+            p.isbn = [ident.value]
         else:
             setattr(p, ident.kind, ident.value)
         return p
@@ -45,6 +48,7 @@ class Paper:
             if v:
                 v = arxiv_base(v) if f == "arxiv" else v
                 out.append(f"{f}:{v.lower() if f == 'doi' else v}")
+        out += [f"isbn:{v}" for v in self.isbn]
         if self.url:
             out.append(f"url:{self.url}")
         return out

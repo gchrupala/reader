@@ -3,8 +3,8 @@
 ## What this is
 
 `paper` (package `paperreader`, in `src/paperreader/`) is a command-line tool that
-downloads a research paper from a DOI, arXiv id, PMID/PMCID, ACL Anthology id,
-OpenReview id, OSF id, URL, exact title or library key. It stores the paper in the library
+downloads a research paper (or a book, or a book chapter) from a DOI, arXiv id, PMID/PMCID, ACL Anthology id,
+OpenReview id, OSF id, ISBN, URL, exact title or library key. It stores the paper in the library
 (`~/papers` by default): the document (PDF, JATS XML, or arXiv's HTML plus its PDF), a Markdown
 text version (with `<!-- page N -->` markers for PDFs), a JSON metadata sidecar, and a
 `<key>.figures/` folder with an image of each figure and table, linked from the text.
@@ -27,6 +27,17 @@ uv run paper --help
 Tests marked `network` hit real servers and are deselected by default; `uv run pytest -m network`
 runs the real papers from `docs/literature-review-use-case.md` (no browser, your config, a temporary library).
 
+## Versions and releases
+
+The version is written once, in `src/paperreader/__init__.py` (`pyproject.toml` reads it from there; it is also
+in the User-Agent and `paper --version`). `CHANGELOG.md` says what each version changed, under semantic
+versioning: before 1.0, a new minor version for features, commands or a changed storage format, a patch
+version for fixes.
+- A PR that changes behaviour adds a line under "Unreleased" in `CHANGELOG.md`; it does not change the version
+  (concurrent PRs would conflict).
+- A release is a commit on main that turns "Unreleased" into `## X.Y.Z (date)` and sets `__version__`,
+  followed by `uv lock` and an annotated tag `vX.Y.Z` pushed to GitHub. Release when the user asks.
+
 ## Layout
 
 | module | role |
@@ -35,22 +46,22 @@ runs the real papers from `docs/literature-review-use-case.md` (no browser, your
 | `config.py` | TOML config, per-host `Limit`s, config template |
 | `ratelimit.py` | per-host spacing plus hourly/daily caps, stored in SQLite and shared across processes |
 | `http.py` | `PoliteClient`: rate-limits each redirect hop, honours `Retry-After`, caches API answers |
-| `sources.py` | OpenAlex, Unpaywall, Semantic Scholar, arXiv, Europe PMC, NCBI E-utilities, ACL, OpenReview, bioRxiv/medRxiv, OSF, Crossref (search and publication details) |
+| `sources.py` | OpenAlex, Unpaywall, Semantic Scholar, arXiv, Europe PMC, NCBI E-utilities, ACL, OpenReview, bioRxiv/medRxiv, OSF, Crossref (search, publication details, a book by ISBN, a book's chapters) |
 | `publishers.py` | PDF URL templates by DOI prefix, Elsevier API, institutional proxy URL rewriting |
-| `html.py` | landing-page metadata (`citation_pdf_url`, meta refresh), bot-wall, sign-in and Cloudflare-error detection |
+| `html.py` | landing-page metadata (`citation_pdf_url`, meta refresh, Crossref chooser's platforms), bot-wall, sign-in and Cloudflare-error detection |
 | `browser.py` | Playwright with a persistent profile, `login`, human-check handling |
 | `fetch.py` | the pipeline: candidate order, attempts, browser retries, unfinished human checks, failure reason and hints |
 | `verify.py` | is a document the requested paper: DOI, arXiv id or PMCID, or most title words, on its first pages |
-| `extract.py` | PDF to text (pypdfium2; drops HAL cover pages and watermarks, joins exponents) and JATS to Markdown |
+| `extract.py` | PDF to text (pypdfium2; drops HAL cover pages and watermarks, joins exponents, bookmarks as headings) and JATS to Markdown |
 | `figures.py` | figure and table images: caption-anchored crops (PyMuPDF), whole-page renders (pypdfium2), markers |
 | `html_paper.py` | arXiv's LaTeXML HTML to Markdown (headings, `$LaTeX$`, tables, figure markers) |
 | `markdown.py` | shared by both converters: tables with row and column spans, `^{...}`/`_{...}` scripts |
 | `mathml.py` | JATS formulas as LaTeX: the publisher's `<tex-math>`, or MathML converted (mathml-to-latex) |
-| `sections.py` | headings of the text (Markdown, or guessed for PDFs), one section, text without references |
+| `sections.py` | headings of the text (Markdown, from JATS, HTML or PDF bookmarks; else guessed for PDFs), one section, text without references |
 | `library.py` | storage, readable or user-chosen keys (`vaswani2017-attention-all-you-need`), lookup by any id or key |
 | `pending.py` | papers that need a person, kept in the library as `pending.json` |
 | `bibtex.py` | BibTeX entries from the stored metadata |
-| `cli.py` | `get`, `read`, `figures`, `add`, `bib`, `pending`, `resolve`, `search`, `list`, `verify`, `login`, `usage`, `install-browser`, `install-skill`, `config` |
+| `cli.py` | `get`, `read`, `figures`, `add`, `bib`, `pending`, `resolve`, `chapters`, `search`, `list`, `verify`, `login`, `usage`, `install-browser`, `install-skill`, `config` |
 
 `src/paperreader/SKILL.md` is a Claude Code skill that tells agents how to use the CLI; `paper install-skill`
 copies it to `~/.claude/skills/paperreader/`. Keep it in step with the commands.
@@ -71,6 +82,11 @@ Cheapest and most polite first; stop at the first route that works:
    page fails there anyway, sometimes after a human check that waits for the user.
 
 Lookups are lazy: Unpaywall and Semantic Scholar are only called if the earlier candidates fail.
+
+An ISBN becomes the book's DOI through Crossref (not JSTOR's record when there is another: JSTOR has no
+whole-book PDF). A DOI hosted on several platforms resolves to Crossref's chooser page (co-access, common for
+books); its platforms are tried in order. A book that only comes chapter by chapter fails with a hint to
+`paper chapters`; chapters are not fetched in bulk, on purpose (the user chose this on 11 December 2026).
 
 After the text is found, figure images: crops from the PDF (for arXiv HTML and bioRxiv XML, from
 the paper's PDF, named as the candidate's `companion`), Europe PMC's zip for open-access PMC
@@ -112,7 +128,14 @@ after `paper login`, with the saved session and a visible window.
 Figures and tables were checked by eye on about 40 papers in the user's library (PNAS, IEEE, Royal
 Society, Cognitive Science, CVPR-style arXiv, APA manuscripts, PMC author manuscripts): crops are
 complete; a few pages with unusual captions are rendered whole.
-There are 162 unit tests, all passing, and 24 network tests.
+There are 179 unit tests, all passing, and 24 network tests.
+
+Books, on 11 December 2026 through the Tilburg EZproxy: a whole Springer book (Melucci 2015, 247 pages) came
+with the code as it was (the Springer PDF template gives the book for a book DOI). "The Mind of a Bee"
+(Chittka 2022) reached De Gruyter's page through the chooser, where it is "Unlicensed" for the institution;
+two of its chapters came from JSTOR through the proxy (`/stable/pdf/<suffix>.pdf?acceptTC=true`). Bookmark
+headings: 84% of the 2254 bookmarks of the 71 library PDFs that have an outline were placed on the line that
+prints them, the rest at the top of their page; SLP3 (646 pages) gets all 499 chapter and section headings.
 
 The handling of human checks (issue #4) was tested with a fake browser in the unit tests, and with real
 headless Chromium against a local server (check not completed, mark remembered by the next process,
@@ -127,8 +150,11 @@ The download check (issue #5) finds no mismatch among the 39 papers in the libra
 and finds the one known wrong entry.
 
 Not verified:
-- The proxy route for publishers other than IEEE, Annual Reviews and ScienceDirect (AIP reached the article
-  page through it).
+- The proxy route for publishers other than IEEE, Annual Reviews, ScienceDirect, Springer (books) and JSTOR
+  (book chapters) (AIP reached the article page through it).
+- Books on other platforms: Oxford Academic, Cambridge Core, Taylor & Francis, Wiley, Elsevier, MIT Press
+  Direct; nor a De Gruyter book the institution has a licence for. ProQuest Ebook Central and EBSCO
+  (DRM) are not supported.
 - ScienceDirect blocked the development server's IP, even in the browser.
 - ACM and OpenReview show a Cloudflare check whose verification server was blocked by the
   development sandbox's network, so they failed there. They may work from a normal
@@ -265,6 +291,22 @@ Not verified:
   is 155 MB. Springer Nature's `<tex-math>` holds a whole LaTeX document (`\documentclass` ... `\begin{document}
   $$...$$`), which went into the text as it was. A display formula or list inside a `<p>` was written twice,
   inline and as a block after it (200 in 5 of the 12 articles).
+- Book DOIs often resolve to Crossref's chooser (chooser.crossref.org, through EZproxy chooser-crossref-org.<proxy>):
+  "co-access", one book on the publisher's site and on JSTOR. Its links are `<div class="resource-line">`
+  anchors, primary first. Crossref types books book, monograph, edited-book or reference-book; Wiley types its
+  chapters "other". A chapter's `container-title` is [series, book] at Springer. Crossref lists a book's
+  chapters by `filter=isbn:...`; one platform's record may lack the print ISBN, hence a second query with the
+  ISBNs the first found. JSTOR writes author names in capitals; OpenAlex gave a chapter of Chittka's book the
+  author "Lars Chıttka" (dotless ı) and the title "2 Seeing in Strange Colors", so chapters take Crossref's
+  title and the monograph's authors.
+- De Gruyter Brill: a book page has `citation_pdf_url` for the whole book and links to chapter PDFs. Without a
+  licence the PDF URL redirects to `/unauthorizedDownload/<doi>?...&countDenial=true`, served as AWS WAF's
+  JavaScript challenge (`window.gokuProps`, HTTP 202, then 403) that neither headless nor a visible window got
+  past in 30 s. The page's own "Licensed"/"Unlicensed" badges are set by JavaScript after load.
+- JSTOR answers plain HTTP with a bot check, and showed one in the browser too on the first run; later runs
+  through the proxy got chapter PDFs without one. Chapter PDFs came from
+  `/stable/pdf/<suffix>.pdf?acceptTC=true` (the parameter accepts JSTOR's terms of use; without it was not
+  tried). A JSTOR book has no whole-book PDF.
 
 ## Next steps
 

@@ -81,9 +81,83 @@ def pdf_pages(data: bytes) -> list[str]:
 
 
 def pdf_to_text(data: bytes, pages: list[str] | None = None) -> str:
-    """Text of every page, with `<!-- page N -->` markers so passages can be cited by page."""
+    """Text of every page, with `<!-- page N -->` markers so passages can be cited by page.
+
+    When the PDF has a bookmark outline (books do), its entries become Markdown headings.
+    """
     pages = pdf_pages(data) if pages is None else pages
+    if outline := pdf_outline(data):
+        pages = with_outline(pages, outline)
     return "\n\n".join(f"<!-- page {i} -->\n\n{text}" for i, text in enumerate(pages, 1))
+
+
+MIN_OUTLINE = 3  # entries; fewer is a cover or title bookmark, not a table of contents
+PAGE_BOOKMARK_RE = re.compile(r"(?:page|p\.)\s*\d+", re.IGNORECASE)
+
+
+def pdf_outline(data: bytes) -> list[tuple[int, str, int]]:
+    """The PDF's bookmarks: (level from 1, title, page index from 0), in order. Empty if there are too few."""
+    import pypdfium2 as pdfium
+
+    try:
+        doc = pdfium.PdfDocument(data)
+    except pdfium.PdfiumError:
+        return []
+    out = []
+    try:
+        n = len(doc)
+        for b in doc.get_toc(max_depth=6):
+            title = " ".join((b.get_title() or "").split())
+            dest = b.get_dest()
+            index = dest.get_index() if dest is not None else None
+            if title and index is not None and 0 <= index < n and not PAGE_BOOKMARK_RE.fullmatch(title):
+                out.append((b.level + 1, title, index))
+    except Exception:  # a broken outline: fall back to guessed headings
+        return []
+    finally:
+        doc.close()
+    return out if len(out) >= MIN_OUTLINE else []
+
+
+# Numbering in front of a heading, in the outline or in the text: "2.1", "II-A", "B.", "A" (appendix),
+# "Chapter 3:", ". ", "1 | ".
+NUMBERING_RE = re.compile(r"^(?:\d+(?:\.\d+)*\.?|[IVXLC]+(?:-[A-Z])?\.?(?=\s)|[A-Z]\.?(?=\s)|(?i:chapter)\s+\d+:?"
+                          r"|[.|·:\u200b])\s*")
+
+
+def _bare(s: str) -> str:
+    """Letters and digits of a heading without its numbering, in lower case."""
+    s = s.strip()
+    while (m := NUMBERING_RE.match(s)) and m.end():
+        s = s[m.end():]
+    return re.sub(r"\W+", "", s).casefold()
+
+
+def with_outline(pages: list[str], outline: list[tuple[int, str, int]]) -> list[str]:
+    """Put each bookmark into its page as a Markdown heading: in place of the line that prints its title,
+    numbered or not, else at the top of the page."""
+    pages = list(pages)
+    for level, title, index in reversed(outline):  # in reverse, so a page's headings keep their order on top
+        lines = pages[index].split("\n")
+        heading = "#" * min(level + 1, 6) + " " + title
+        wanted = _bare(title)
+        hit, span = None, 1
+        for k, line in enumerate(lines):
+            bare = _bare(line)
+            if not (wanted and bare and wanted.startswith(bare)):
+                continue
+            if bare == wanted:
+                hit = k
+                break
+            if k + 1 < len(lines) and _bare(line + " " + lines[k + 1]) == wanted:  # a title on two lines
+                hit, span = k, 2
+                break
+        if hit is not None:
+            lines[hit:hit + span] = [heading]
+        else:
+            lines.insert(0, heading)
+        pages[index] = "\n".join(lines)
+    return pages
 
 
 # --- JATS XML (PubMed Central, many OA publishers) --------------------------------------------

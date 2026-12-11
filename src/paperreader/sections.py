@@ -1,6 +1,7 @@
 """The sections of a paper's text, so an agent can read the methods without the references.
 
-Text from JATS XML has Markdown headings. Text from PDFs has none, so headings are guessed:
+Text from JATS XML and arXiv HTML has Markdown headings, and so does text from a PDF with a bookmark
+outline (books, most LaTeX papers). Otherwise headings are guessed:
 numbered lines ("2.1 Participants") whose numbers run in order, Roman-numbered ones
 ("III. RESULTS"), and the usual section names on a line of their own ("Discussion").
 """
@@ -55,6 +56,8 @@ def headings(text: str) -> list[Heading]:
     out: list[Heading] = []
     page = None
     top = 0  # the last top-level section number, so "3 participants were excluded" in prose is not a heading
+    # Markdown headings, when there are any, are the real ones: guesses would only add noise.
+    marked = any(MARKDOWN_RE.fullmatch(line.strip()) for line in lines[start:])
     for i in range(start, len(lines)):
         line = lines[i].strip()
         if m := PAGE_RE.fullmatch(line):
@@ -65,6 +68,8 @@ def headings(text: str) -> list[Heading]:
         level = None
         if m := MARKDOWN_RE.fullmatch(line):
             level, title = len(m.group(1)) - 1, m.group(2).strip()
+        elif marked:
+            continue
         elif (m := NUMBERED_RE.fullmatch(line)) and _plausible_title(m.group(2)):
             parts = [int(n) for n in m.group(1).split(".")]
             if len(parts) == 1 and parts[0] in (top + 1, 1):  # numbering may restart after affiliations
@@ -97,7 +102,11 @@ def _end(hs: list[Heading], k: int, n_lines: int) -> int:
 
 
 def find(hs: list[Heading], wanted: str) -> int | None:
-    """Index of the heading that best matches `wanted`: same name, then a prefix, then a substring."""
+    """Index of the heading that best matches `wanted`: its number ("2.4", "Chapter 3"), the same name,
+    then a prefix, then a substring."""
+    number = " ".join(wanted.lower().split())
+    if (k := next((k for k, h in enumerate(hs) if (h.title.lower() + " ").startswith(number + " ")), None)) is not None:
+        return k
     w = _name(wanted)
     for test in (lambda n: n == w, lambda n: n.startswith(w), lambda n: w in n):
         if (k := next((k for k, h in enumerate(hs) if test(h.name)), None)) is not None:

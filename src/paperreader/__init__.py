@@ -1,3 +1,3 @@
 """Fetch and read research papers politely."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"  # the only place the version is written; see CHANGELOG.md

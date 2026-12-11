@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import parse_qs, unquote, urlsplit
 
-KINDS = ("doi", "arxiv", "pmid", "pmcid", "acl", "openreview", "osf", "url")
+KINDS = ("doi", "arxiv", "pmid", "pmcid", "acl", "openreview", "osf", "isbn", "url")
 
 DOI_RE = re.compile(r"10\.\d{4,9}/[^\s\"<>]+")
 ARXIV_NEW_RE = re.compile(r"\d{4}\.\d{4,5}(?:v\d+)?")
@@ -16,6 +16,8 @@ PMCID_RE = re.compile(r"PMC\d+", re.IGNORECASE)
 OSF_ID_RE = re.compile(r"[a-z0-9]{5}(?:_v\d+)?")
 # OSF preprint servers with their own domain; their links look like psyarxiv.com/<id>/download.
 OSF_HOSTS = ("osf.io", "psyarxiv.com", "socarxiv.org", "edarxiv.org", "mindrxiv.org", "metaarxiv.org")
+
+ISBN_RE = re.compile(r"(?:97[89][- ]?)?\d{1,5}[- ]?\d{1,7}[- ]?\d{1,7}[- ]?[\dX]", re.IGNORECASE)
 
 ARXIV_DOI_PREFIX = "10.48550/arxiv."
 ACL_DOI_PREFIX = "10.18653/v1/"
@@ -66,6 +68,19 @@ def osf_from_url(url: str | None) -> str | None:
         return None
     m = re.fullmatch(r"/(?:preprints/[a-z]+/)?([^/]+)(?:/download)?/?", parts.path.lower())
     return osf_base(m.group(1)) if m and OSF_ID_RE.fullmatch(m.group(1)) else None
+
+
+def normalize_isbn(text: str) -> str | None:
+    """The ISBN-13 of an ISBN-10 or ISBN-13 (hyphens and spaces allowed), or None if the check digit is wrong."""
+    s = re.sub(r"[-\s]", "", text).upper()
+    if re.fullmatch(r"\d{9}[\dX]", s):
+        if sum((10 - i) * (10 if c == "X" else int(c)) for i, c in enumerate(s)) % 11:
+            return None
+        s = "978" + s[:9]
+        return s + str(-sum(int(c) * (3 if i % 2 else 1) for i, c in enumerate(s)) % 10)
+    if re.fullmatch(r"97[89]\d{10}", s):
+        return s if sum(int(c) * (3 if i % 2 else 1) for i, c in enumerate(s)) % 10 == 0 else None
+    return None
 
 
 def _from_doi(doi: str, url: str | None = None) -> Identifier:
@@ -121,7 +136,7 @@ def _from_url(url: str) -> Identifier:
 
 
 def parse(text: str) -> Identifier:
-    """Parse a DOI, arXiv id, PMID, PMCID, ACL Anthology id, OpenReview id, OSF id or URL."""
+    """Parse a DOI, arXiv id, PMID, PMCID, ACL Anthology id, OpenReview id, OSF id, ISBN or URL."""
     s = text.strip().strip("<>").strip()
     if not s:
         raise UnrecognizedIdentifier("empty identifier")
@@ -147,6 +162,10 @@ def parse(text: str) -> Identifier:
             return Identifier("openreview", rest)
         if p == "osf" and OSF_ID_RE.fullmatch(rest.lower()):
             return Identifier("osf", osf_base(rest))
+        if p == "isbn":
+            if isbn := normalize_isbn(rest):
+                return Identifier("isbn", isbn)
+            raise UnrecognizedIdentifier(f"not a valid ISBN: {rest!r}")
         if p == "url" and re.match(r"https?://", rest, re.IGNORECASE):  # as Identifier.__str__ writes it
             return _from_url(rest)
 
@@ -158,5 +177,7 @@ def parse(text: str) -> Identifier:
         return Identifier("pmcid", s.upper())
     if ACL_RE.fullmatch(s):
         return Identifier("acl", s)
+    if ISBN_RE.fullmatch(s) and (isbn := normalize_isbn(s)):
+        return Identifier("isbn", isbn)
 
     raise UnrecognizedIdentifier(f"not a recognized paper identifier: {text!r}")
