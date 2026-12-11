@@ -163,7 +163,7 @@ def _export(rec: Record, key: str | None, directory: Path, name: str) -> Path:
 
 
 def _fetch_all(app: App, fetcher: Fetcher, items, *, force=False, as_json=False, quiet=False,
-               export: Path | None = None, name: str = "{key}.md") -> bool:
+               export: Path | None = None, name: str = "{key}.md", all_chapters: bool = False) -> bool:
     """Get each (key, identifier); report as `paper get` does. Returns whether all succeeded."""
     single = len(items) == 1 and not as_json
     results, rows, noted = [], [], False
@@ -174,7 +174,8 @@ def _fetch_all(app: App, fetcher: Fetcher, items, *, force=False, as_json=False,
                 ident = _identify(app, text)
                 if not quiet:
                     _err(f"{ident}:")
-                rec = fetcher.get(ident, force=force, key=key)
+                fetch = fetcher.get_book if all_chapters else fetcher.get
+                rec = fetch(ident, force=force, key=key)
                 app.pending.remove(rec.paper)
                 result = {"input": text, "ok": True, **rec.to_dict()}
                 if export:
@@ -222,11 +223,14 @@ def _fetch_all(app: App, fetcher: Fetcher, items, *, force=False, as_json=False,
               help="Also copy each paper's text into this directory.")
 @click.option("--name", default="{key}.md", show_default=True,
               help="File name for --export; fields: {key}, {libkey}, {year}, {doi}, {first_author}.")
+@click.option("--all-chapters", is_flag=True,
+              help="For a book that platforms give only chapter by chapter: fetch every chapter from one "
+                   "platform and join them into one PDF (within the hourly limits; run again to finish).")
 @click.option("--json", "as_json", is_flag=True, help="Machine-readable output.")
 @click.option("--force", is_flag=True, help="Download again even if the paper is in the library.")
 @with_browser_options
 @click.pass_obj
-def get(app: App, papers, from_file, key, export, name, as_json, force, browser, visible, quiet):
+def get(app: App, papers, from_file, key, export, name, all_chapters, as_json, force, browser, visible, quiet):
     """Download papers into the library and extract their text.
 
     With several papers, ends with one line per paper: ok and the source, or why it failed.
@@ -244,7 +248,7 @@ def get(app: App, papers, from_file, key, export, name, as_json, force, browser,
     except (KeyError, IndexError, ValueError) as e:
         raise click.UsageError(f"--name: unknown field {e}") from e
     ok = _fetch_all(app, _fetcher(app, browser, visible, quiet), items, force=force, as_json=as_json, quiet=quiet,
-                    export=export, name=name)
+                    export=export, name=name, all_chapters=all_chapters)
     sys.exit(0 if ok else 1)
 
 

@@ -6,6 +6,18 @@ Changes not yet in a release are listed under "Unreleased".
 
 ## Unreleased
 
+- Books come as EPUB where the platform offers one: Springer's EPUB (by URL, for a book), or an EPUB linked from a
+  book's page (De Gruyter). The EPUB is stored; its text has the book's headings, formulas as LaTeX, its images in
+  the figures folder, and page markers where the publisher kept the print page numbers.
+- `paper get --all-chapters BOOK` fetches a book that platforms give only chapter by chapter: every chapter from the
+  first platform that gives them, joined into one PDF stored under the book, with a heading per chapter. Each
+  chapter is also stored on its own; a run stopped by the hourly limits is finished by running it again.
+- JSTOR's cover page and its "This content downloaded from ..." footer (with the downloading IP address) are left
+  out of the text.
+- The download check asks Crossref for the title when OpenAlex and Semantic Scholar have none (book chapters).
+- A download refused for lack of a licence (De Gruyter's `/unauthorizedDownload/`) no longer keeps the browser waiting
+  for a person to complete the check that page shows.
+
 ## 0.2.1 (2026-12-11)
 
 - Downloads over plain HTTP stop after `max_download_seconds` (600 s by default, set in the config) in all,

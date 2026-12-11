@@ -32,15 +32,16 @@ import httpx
 from . import sources
 from .browser import CHALLENGE_HEADER, SIGN_IN, Browser, BrowserUnavailable, CheckAbandoned, display_available
 from .config import Config
-from .extract import is_pdf, jats_to_text, pdf_info, pdf_pages, pdf_to_text
+from .epub import epub_to_text, is_epub
+from .extract import is_pdf, jats_to_text, join_pdfs, pdf_info, pdf_pages, pdf_to_text, with_bookmarks
 from .figures import MARKER_RE, FigureSpec, caption_label, figure_line, image_line, pdf_figures, with_page_figures
-from .html import cloudflare_error, looks_like_challenge, parse_page
+from .html import NOT_LICENSED_RE, cloudflare_error, looks_like_challenge, parse_page
 from .html_paper import html_to_markdown, is_latexml
 from .http import CloudflareBlocked, HTTPError, PoliteClient, RateLimited, Response, TooLarge
 from .identifiers import Identifier
 from .library import Library, Record
 from .models import Attempt, Candidate, Paper
-from .publishers import elsevier_candidates, proxied, proxy_host, publisher_candidates
+from .publishers import elsevier_candidates, is_book, proxied, proxy_host, publisher_candidates, publisher_epub_url
 from .ratelimit import QuotaExceeded
 from .verify import check as check_document
 from .verify import head_text
@@ -54,10 +55,6 @@ SESSION_SOURCES = {"input", "publisher"}
 # "the window was closed during the human check at H".
 CHECK_HOST_RE = re.compile(r"^(?:bot check(?: at)?|human check at|the window was closed during the human check at)\s*"
                            r"([^\s:]*)")
-
-# Where a platform sends a download the institution has no licence for: De Gruyter Brill's
-# /unauthorizedDownload/<doi>?countDenial=true (11 December 2026, a Princeton UP book shown as "Unlicensed").
-NOT_LICENSED_RE = re.compile(r"/unauthorizedDownload/", re.IGNORECASE)
 
 VERSION_RANK = {"publishedVersion": 0, "acceptedVersion": 1, None: 2, "submittedVersion": 3}
 
@@ -99,6 +96,8 @@ class Found:
     candidate: Candidate
     url: str
     companion: bytes | None = None  # a PDF of the paper, for figure images
+    outline: list[tuple[int, str, int]] | None = None  # headings for a PDF without bookmarks (a joined book)
+    extra: dict = field(default_factory=dict)  # more for the sidecar's source: a joined book's chapters
 
 
 MAX_IMAGE_DOWNLOADS = 40  # figure images fetched one by one (arXiv HTML without a PDF), per paper
@@ -118,6 +117,15 @@ class _Run:
     landed: dict[str, str] = field(default_factory=dict)  # URL queued for the browser -> host plain HTTP ended at
     waited: float = 0.0  # seconds spent waiting for a person
     abandoned: bool = False  # the window was closed during a check: skip the paper
+
+
+def _plain_key(url: str) -> str:
+    """What a refusal of plain HTTP is remembered by: the host, or for doi.org the DOI prefix (a platform)."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if host in ("doi.org", "dx.doi.org"):
+        return "doi.org/" + parts.path.strip("/").split("/")[0]
+    return host
 
 
 def _site(host: str) -> str:
@@ -151,6 +159,8 @@ class Fetcher:
         self._browser: Browser | None = None
         self._browser_error: str | None = None
         self._unfinished: dict[str, str] = {}  # site -> the check there nobody completed in this run
+        # While a book's chapters are fetched: what refused plain HTTP (a host, or doi.org/<prefix>).
+        self._refused_plain: set[str] | None = None
 
     def close(self) -> None:
         if self._browser:
@@ -179,14 +189,100 @@ class Fetcher:
         found.companion = self._companion(run, found)
         return self._store(run, found, key)
 
+    def get_book(self, ident: Identifier, force: bool = False, key: str | None = None) -> Record:
+        """A whole book: in one file where a platform gives it (EPUB or PDF), else every chapter from the
+        first platform that gives them all, each stored on its own and joined into one PDF for the book.
+
+        Chapters already in the library are not fetched again, so a run cut short by the hourly budget
+        is finished by running it again later.
+        """
+        try:
+            return self.get(ident, force=force, key=key)
+        except FetchFailed as e:
+            whole = e
+        paper = whole.paper
+        if paper.doi and not paper.pub_type:
+            self._lookup(_Run(paper), sources.crossref)
+        if not is_book(paper):
+            raise whole
+        try:
+            chapters = sources.crossref_chapters(self.client, self.config, paper)
+        except (httpx.HTTPError, HTTPError, RateLimited, QuotaExceeded, ValueError) as e:
+            raise FetchFailed(paper, whole.attempts, whole.hints, f"Crossref lookup of the chapters failed: {e}",
+                              whole.open_url) from e
+        if not chapters:
+            raise FetchFailed(paper, whole.attempts, [], whole.reason + "; and Crossref lists no chapters",
+                              whole.open_url)
+        platforms: dict[str, list[dict]] = {}
+        for c in chapters:
+            platforms.setdefault(c["doi"].split("/")[0], []).append(c)
+        refused = []
+        self._refused_plain = set()
+        try:
+            for prefix, chs in platforms.items():
+                recs = self._platform_chapters(paper, prefix, chs)
+                if recs is None:
+                    refused.append(prefix)
+                    continue
+                return self._join_chapters(paper, chs, recs, key)
+        finally:
+            self._refused_plain = None
+        raise FetchFailed(paper, whole.attempts, [],
+                          f"{whole.reason}; and no platform gave its first chapter ({', '.join(refused)})",
+                          whole.open_url)
+
+    def _platform_chapters(self, book: Paper, prefix: str, chs: list[dict]) -> list[Record] | None:
+        """Every chapter from one platform, in order; None if the platform gives not even the first.
+
+        The first try is a chapter with page numbers in Arabic numerals: front matter is often free where
+        the chapters are not (De Gruyter Brill).
+        """
+        probe = next((c for c in chs if (c["pages"] or "")[:1].isdigit()), chs[0])
+        order = [probe] + [c for c in chs if c is not probe]
+        recs: dict[str, Record] = {}
+        for c in order:
+            self.log(f"chapter {len(recs) + 1} of {len(chs)} from {prefix}: {c['doi']}  {c['title']}")
+            try:
+                recs[c["doi"]] = self.get(Identifier("doi", c["doi"]))
+            except FetchFailed as e:
+                if not recs:
+                    self.log(f"  {prefix} does not give its chapters: {e.reason}")
+                    return None
+                raise FetchFailed(
+                    book, e.attempts,
+                    ["chapters in the library are not fetched again: run the same command later for the rest"]
+                    + e.hints,
+                    f"{len(recs)} of {len(chs)} chapters from {prefix}; chapter {c['doi']}: {e.reason}",
+                    e.open_url) from e
+        return [recs[c["doi"]] for c in chs]
+
+    def _join_chapters(self, book: Paper, chs: list[dict], recs: list[Record], key: str | None) -> Record:
+        not_pdf = [r.key for r in recs if "pdf" not in r.files]
+        if not_pdf:
+            raise FetchFailed(book, [], [], f"chapters that are not PDFs cannot be joined: {', '.join(not_pdf)}")
+        data, outline = join_pdfs([(c["title"], r.files["pdf"].read_bytes()) for c, r in zip(chs, recs,
+                                                                                             strict=True)])
+        chapters = [{"doi": c["doi"], "key": r.key, "title": title, "page": page}
+                    for c, r, (_, title, page) in zip(chs, recs, outline, strict=True)]
+        first = recs[0].source
+        cand = Candidate(first.get("url") or "", "pdf", "chapters", via=first.get("via") or "direct")
+        found = Found(with_bookmarks(data, outline), "pdf", cand, cand.url, outline=outline,
+                      extra={"chapters": chapters})
+        self.log(f"joined {len(recs)} chapters into one PDF")
+        return self._store(_Run(book), found, key)
+
     def rebuild(self, rec: Record) -> Record:
         """Extract text and figures again from the stored document (after an improvement, say)."""
-        fmt = next(k for k in ("html", "xml", "pdf") if k in rec.files)
+        fmt = next(k for k in ("html", "xml", "epub", "pdf") if k in rec.files)
         content = rec.files[fmt].read_bytes()
         companion = rec.files["pdf"].read_bytes() if fmt != "pdf" and "pdf" in rec.files else None
         cand = Candidate(rec.source.get("url") or "", fmt, rec.source.get("source") or "library",
                          via=rec.source.get("via") or "direct", version=rec.source.get("version"))
-        return self._store(_Run(rec.paper), Found(content, fmt, cand, cand.url, companion), rec.key)
+        found = Found(content, fmt, cand, cand.url, companion)
+        if chapters := rec.source.get("chapters"):  # a book joined from its chapters
+            found.outline = [(1, c["title"], c["page"]) for c in chapters]
+            found.extra = {"chapters": chapters}
+        return self._store(_Run(rec.paper), found, rec.key)
 
     def add(self, ident: Identifier, content: bytes, origin: str, key: str | None = None) -> Record:
         """Store a PDF (or JATS XML) the user downloaded by hand, with metadata as `get` collects it."""
@@ -252,6 +348,8 @@ class Fetcher:
             found = sources.repository_candidates(paper) + self._preprint_servers(run) + found
             yield from sorted(found, key=_version_rank)
         yield from elsevier_candidates(self.config, paper)
+        if paper.doi and publisher_epub_url(paper.doi):
+            self._know_if_book(run)  # a book from this publisher comes as EPUB first
         yield from publisher_candidates(paper)
 
     def _preprint_servers(self, run: _Run) -> list[Candidate]:
@@ -263,6 +361,13 @@ class Fetcher:
                 run.looked_up.add(lookup.__name__)
                 out += self._lookup(run, lookup)
         return out
+
+    def _know_if_book(self, run: _Run) -> bool:
+        """Whether the paper is a whole book (asking Crossref once if needed: the call is cached, and made
+        after every download anyway)."""
+        if run.paper.doi and not run.paper.pub_type:
+            self._lookup(run, sources.crossref)
+        return is_book(run.paper)
 
     def _institutional(self, paper: Paper) -> list[Candidate]:
         if not (self.config.proxy and paper.doi):
@@ -387,6 +492,10 @@ class Fetcher:
             note("skipped", f"blocked by Cloudflare at {host}")
             self._queue_for_browser(run, cand)
             return None
+        if cand.via == "direct" and self._refused_plain and _plain_key(cand.url) in self._refused_plain:
+            note("skipped", "refused plain HTTP for an earlier chapter")
+            self._queue_for_browser(run, cand)
+            return None
         if cand.via == "browser" and (
                 why := self._unfinished_check(run, host) or self._leads_to_unfinished_check(run, cand.url)):
             note("skipped", why)
@@ -448,6 +557,17 @@ class Fetcher:
             note("failed", f"HTTP {r.status}")
             return None
 
+        if is_epub(r.content):
+            if why := self._mismatch(run, r, "epub"):
+                note("rejected", why)
+                return None
+            note("ok", r.url if r.url != cand.url else "")
+            return Found(r.content, "epub", cand, r.url)
+        if cand.kind == "epub" and not self._is_check_page(r):
+            # A book page instead of the file, say: the licence may not cover the EPUB. The PDF comes next.
+            note("failed", "no EPUB" + (f" ({r.content_type})" if r.content_type else ""))
+            return None
+
         if cand.kind == "html":  # arXiv's HTML version
             if is_latexml(r.content):
                 note("ok")
@@ -484,6 +604,13 @@ class Fetcher:
                 self._queue_for_browser(run, cand, urlsplit(r.url).hostname)
                 return None
             sources.update_from_page(run.paper, page)
+            if page.epub_links and depth < 2 and self._know_if_book(run):
+                epub_url = self._book_link(run, page.epub_links)
+                if cand.source == "institution" and not self._is_proxied(epub_url):
+                    epub_url = proxied(self.config, epub_url)
+                note("page", "links to " + epub_url)
+                if found := self._attempt(run, cand.with_(url=epub_url, kind="epub"), depth + 1):
+                    return found
             if (pdf_url := page.pdf_url) and depth < 2:
                 if cand.source == "institution" and not self._is_proxied(pdf_url):
                     pdf_url = proxied(self.config, pdf_url)
@@ -503,7 +630,7 @@ class Fetcher:
                 return None
             note("no-pdf", "page without a PDF link" + (f": {page.title[:80]!r}" if page.title else ""))
             if cand.via == "direct" and self._may_need_session(cand):
-                self._queue_for_browser(run, cand, urlsplit(r.url).hostname)
+                self._queue_for_browser(run, cand, urlsplit(r.url).hostname, refused=False)
             return None
 
         note("failed", f"unexpected content type {r.content_type or 'unknown'}")
@@ -516,26 +643,36 @@ class Fetcher:
             return f"already in the library as {other.key}, another paper, from this URL"
         if not run.paper.title:
             self._complete_metadata(run)  # the title to compare with (lookups are cached)
+        if not run.paper.title and run.paper.doi:
+            self._lookup(run, sources.crossref)  # book chapters: Crossref has their titles when OpenAlex has not
         verdict = check_document(run.paper, head_text(r.content, fmt))
         if verdict.ok is False:
             return f"the download does not match the requested paper ({verdict.detail})"
         return None
 
     @staticmethod
+    def _book_link(run: _Run, links: list[str]) -> str:
+        """Of a page's EPUB links, the one that names the book (its DOI or an ISBN), else the first."""
+        names = [n.lower() for n in [run.paper.doi or "", *run.paper.isbn] if n]
+        return next((u for u in links if any(n in u.lower() for n in names)), links[0])
+
+    @staticmethod
     def _is_check_page(r: Response) -> bool:
         """A human check served with another error status (AWS WAF's CAPTCHA comes with 405)."""
         return "html" in r.content_type and looks_like_challenge(r.text, parse_page(r.text, r.url).title)
 
-    @staticmethod
-    def _queue_for_browser(run: _Run, cand: Candidate, landed: str | None = None) -> None:
+    def _queue_for_browser(self, run: _Run, cand: Candidate, landed: str | None = None, refused: bool = True) -> None:
         """Retry later in the browser: what refused plain HTTP may open there. XML is for APIs, not browsers.
 
         `landed`: the host plain HTTP ended at after redirects (from doi.org, say); the browser likely ends there too.
+        While a book's chapters are fetched, a refusal is remembered, so the next chapters skip that request.
         """
         if cand.via == "direct" and cand.kind != "jats":
             run.browser_queue.append(cand)
             if landed:
                 run.landed[cand.url] = landed
+            if refused and self._refused_plain is not None:
+                self._refused_plain.add(_plain_key(cand.url))
 
     @staticmethod
     def _may_need_session(cand: Candidate) -> bool:
@@ -594,12 +731,15 @@ class Fetcher:
         if found.fmt == "pdf":
             pages = pdf_pages(found.content)
             figures = pdf_figures(found.content, pages)
-            text = pdf_to_text(found.content, with_page_figures(pages, figures))
+            text = pdf_to_text(found.content, with_page_figures(pages, figures), outline=found.outline)
             files = {f.name: f.png for f in figures}
             if not paper.title:
                 paper.update(title=pdf_info(found.content)["title"])
             if len("".join(pages)) < 200:
                 text += "\n\n(No text layer found: this PDF is probably a scan.)"
+        elif found.fmt == "epub":
+            text, meta, files = epub_to_text(found.content)  # the EPUB's own images are the figures
+            paper.update(**meta)
         else:
             if found.fmt == "xml":
                 text, meta, specs = jats_to_text(found.content)
@@ -615,6 +755,7 @@ class Fetcher:
             "via": found.candidate.via,
             "version": found.candidate.version,
             "figures": len(files),  # also says that figures were looked for (papers stored earlier lack it)
+            **found.extra,
         }
         attachments = {"pdf": found.companion} if found.companion else None
         return self.library.save(paper, found.content, found.fmt, text, source, key=key, figures=files,
@@ -774,8 +915,9 @@ class Fetcher:
             hints.append("Crossref knows no DOI for this ISBN, and books are found by DOI: if the library has it, "
                          "download it yourself and store it with `paper add`")
         elif paper.pub_type in sources.BOOK_TYPES:
-            hints.append(f"this is a book, and some platforms give it only chapter by chapter: `paper chapters "
-                         f"{paper.ids()[0]}` lists the chapters, to fetch the ones you need")
+            hints.append(f"this is a book, and some platforms give it only chapter by chapter: `paper get "
+                         f"--all-chapters {paper.ids()[0]}` fetches every chapter and joins them; `paper chapters "
+                         f"{paper.ids()[0]}` lists them, to fetch the ones you need")
         blocked = [c for c in run.browser_queue if self._may_need_session(c)]
         if self._browser_error:
             hints.append(self._browser_error)

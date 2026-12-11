@@ -16,6 +16,8 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
+from .epub import head_text as epub_head_text
+from .epub import is_epub
 from .extract import _clean, is_pdf
 from .library import STOPWORDS, TRANSLIT, Record
 from .models import Paper
@@ -32,7 +34,10 @@ class Verdict:
 
 
 def head_text(content: bytes, fmt: str | None = None) -> str:
-    """The text of a PDF's first pages, or the front matter of a JATS article (title, ids, abstract)."""
+    """The text of a PDF's first pages, the front matter of a JATS article (title, ids, abstract), or an EPUB's
+    title, identifiers and opening pages."""
+    if fmt == "epub" or (fmt is None and is_epub(content)):
+        return epub_head_text(content)
     if fmt == "pdf" or (fmt is None and is_pdf(content)):
         import pypdfium2 as pdfium
 
@@ -118,10 +123,10 @@ def check(paper: Paper, text: str) -> Verdict:
 
 
 def check_record(rec: Record) -> Verdict:
-    """`check` for a paper in the library, on its stored PDF or XML."""
+    """`check` for a paper in the library, on its stored EPUB, PDF or XML."""
     if all(i.startswith("url:") for i in rec.paper.ids()):
         return Verdict(None, "fetched from a URL: its metadata came from the document itself")
-    fmt = "pdf" if "pdf" in rec.files else "xml"
+    fmt = next((f for f in ("epub", "pdf") if f in rec.files), "xml")
     path = rec.files.get(fmt)
     if path is None or not path.exists():
         return Verdict(None, "the document file is missing")

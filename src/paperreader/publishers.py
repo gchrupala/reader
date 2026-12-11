@@ -5,7 +5,7 @@ from __future__ import annotations
 from urllib.parse import quote, urlsplit
 
 from .config import Config
-from .models import Candidate, Paper
+from .models import BOOK_TYPES, Candidate, Paper
 
 # Direct PDF URL patterns for large publishers. Saves fetching the landing page first.
 # Anything not listed here is found through the DOI landing page's citation_pdf_url.
@@ -25,6 +25,11 @@ PDF_TEMPLATES: dict[str, str] = {
     "10.2307": "https://www.jstor.org/stable/pdf/{suffix}.pdf?acceptTC=true",
 }
 
+# A whole book as EPUB, tried before the PDF for a book (seen on 11 December 2026 through the proxy).
+EPUB_TEMPLATES: dict[str, str] = {
+    "10.1007": "https://link.springer.com/download/epub/{doi}.epub",  # Springer
+}
+
 ELSEVIER_PREFIX = "10.1016"
 
 
@@ -34,10 +39,22 @@ def publisher_pdf_url(doi: str) -> str | None:
     return template.format(doi=doi, suffix=suffix) if template else None
 
 
+def publisher_epub_url(doi: str) -> str | None:
+    template = EPUB_TEMPLATES.get(doi.partition("/")[0])
+    return template.format(doi=doi) if template else None
+
+
+def is_book(paper: Paper) -> bool:
+    """A whole book, not a chapter: Crossref says so, or it was asked for by ISBN."""
+    return paper.pub_type in BOOK_TYPES or (bool(paper.isbn) and paper.pub_type is None)
+
+
 def publisher_candidates(paper: Paper) -> list[Candidate]:
     if not paper.doi:
         return []
     out = []
+    if is_book(paper) and (epub := publisher_epub_url(paper.doi)):
+        out.append(Candidate(epub, "epub", "publisher"))
     if pdf := publisher_pdf_url(paper.doi):
         out.append(Candidate(pdf, "pdf", "publisher"))
     out.append(Candidate(f"https://doi.org/{paper.doi}", "landing", "publisher"))

@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .config import Config
-from .html import looks_like_challenge, looks_like_sign_in, refuses_headless
+from .html import NOT_LICENSED_RE, looks_like_challenge, looks_like_sign_in, refuses_headless
 from .http import Response
 from .ratelimit import RateLimiter
 
@@ -366,6 +366,8 @@ class Browser:
             asked, asked_at = None, 0.0  # the check or sign-in a person was asked to complete
             start = time.monotonic()
             while not downloads:
+                if NOT_LICENSED_RE.search(urlsplit(page.url).path):
+                    break  # the answer is in the address; its challenge page is not for a person
                 html, title = _snapshot(page)
                 challenged = html is not None and looks_like_challenge(html, title)
                 # Sign-in hops through identity providers; some pass by themselves, others wait for the user.

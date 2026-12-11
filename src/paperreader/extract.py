@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import re
 import xml.etree.ElementTree as ET
 
@@ -25,6 +26,11 @@ WATERMARK_RE = re.compile(r"^(?:Downloaded from https?://\S+.*\n(?:(?:by guest|o
 # pdfium puts a superscript on a line of its own: "p = 3.2e" / "−6" / ", d = 0.4", or "× 10" / "−6".
 EXPONENT_RE = re.compile(r"(\d(?:e|\s?[×x·]\s?10))\n([−–-]?\d{1,3})(?:\n(?=[,;:.)\]]))?")
 HAL_COVER_MARKS = ("HAL is a multi-disciplinary open access archive", "L’archive ouverte pluridisciplinaire HAL")
+# JSTOR's footer on every page names the downloading IP address and time. pdfium often glues it to the last
+# word of the page ("variThis content downloaded from ..."), so it is matched anywhere in a line.
+JSTOR_FOOTER_RE = re.compile(r"This content downloaded from \S+ on [^\n]*?UTC\s*All use subject to "
+                             r"https?://about\.jstor\.org/terms[ \t]*")
+JSTOR_COVER_MARKS = ("JSTOR is a not-for-profit service", "Stable URL: https://www.jstor.org/stable/")
 
 
 def _join_exponent(m: re.Match) -> str:
@@ -39,8 +45,14 @@ def _clean(text: str) -> str:
     text = text.replace("\x00", "")
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = WATERMARK_RE.sub("", text + "\n")
+    text = JSTOR_FOOTER_RE.sub("", text)
     text = EXPONENT_RE.sub(_join_exponent, text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def is_jstor_cover(text: str) -> bool:
+    """JSTOR puts a cover page (title, stable URL, terms of use) in front of every article and chapter."""
+    return all(m in text for m in JSTOR_COVER_MARKS)
 
 
 def _is_hal_cover(text: str) -> bool:
@@ -72,6 +84,8 @@ def pdf_pages(data: bytes) -> list[str]:
             text = _clean(textpage.get_text_range())
             if i == 0 and len(doc) > 1 and _is_hal_cover(text):
                 text = "(HAL cover page omitted)"
+            elif i == 0 and len(doc) > 1 and is_jstor_cover(text):
+                text = "(JSTOR cover page omitted)"
             pages.append(text)
             textpage.close()
             page.close()
@@ -80,15 +94,61 @@ def pdf_pages(data: bytes) -> list[str]:
     return pages
 
 
-def pdf_to_text(data: bytes, pages: list[str] | None = None) -> str:
+def pdf_to_text(data: bytes, pages: list[str] | None = None,
+                outline: list[tuple[int, str, int]] | None = None) -> str:
     """Text of every page, with `<!-- page N -->` markers so passages can be cited by page.
 
-    When the PDF has a bookmark outline (books do), its entries become Markdown headings.
+    When the PDF has a bookmark outline (books do), its entries become Markdown headings; `outline` gives
+    them instead (a book joined from its chapters).
     """
     pages = pdf_pages(data) if pages is None else pages
-    if outline := pdf_outline(data):
+    if outline := pdf_outline(data) if outline is None else outline:
         pages = with_outline(pages, outline)
     return "\n\n".join(f"<!-- page {i} -->\n\n{text}" for i, text in enumerate(pages, 1))
+
+
+def join_pdfs(parts: list[tuple[str, bytes]]) -> tuple[bytes, list[tuple[int, str, int]]]:
+    """One PDF from a book's chapters, in order, without the cover page a platform puts in front of each
+    (JSTOR, HAL). Returns it with an outline: (1, chapter title, index of its first page)."""
+    import pypdfium2 as pdfium
+
+    out = pdfium.PdfDocument.new()
+    outline = []
+    try:
+        for title, data in parts:
+            src = pdfium.PdfDocument(data)
+            try:
+                n = len(src)
+                page = src[0]
+                textpage = page.get_textpage()
+                first = _clean(textpage.get_text_range())
+                textpage.close()
+                page.close()
+                skip = 1 if n > 1 and (is_jstor_cover(first) or _is_hal_cover(first)) else 0
+                outline.append((1, title, len(out)))
+                out.import_pages(src, pages=list(range(skip, n)))
+            finally:
+                src.close()
+        buf = io.BytesIO()
+        out.save(buf)
+    finally:
+        out.close()
+    return buf.getvalue(), outline
+
+
+def with_bookmarks(data: bytes, outline: list[tuple[int, str, int]]) -> bytes:
+    """The PDF with these bookmarks, for other readers of the file. Needs PyMuPDF (the figures extra);
+    without it the PDF is returned as it is (pdfium cannot write bookmarks)."""
+    try:
+        import pymupdf
+    except ImportError:
+        return data
+    doc = pymupdf.open(stream=data, filetype="pdf")
+    try:
+        doc.set_toc([[level, title, index + 1] for level, title, index in outline])
+        return doc.tobytes(garbage=1, deflate=True)
+    finally:
+        doc.close()
 
 
 MIN_OUTLINE = 3  # entries; fewer is a cover or title bookmark, not a table of contents

@@ -5,8 +5,8 @@
 `paper` (package `paperreader`, in `src/paperreader/`) is a command-line tool that
 downloads a research paper (or a book, or a book chapter) from a DOI, arXiv id, PMID/PMCID, ACL Anthology id,
 OpenReview id, OSF id, ISBN, URL, exact title or library key. It stores the paper in the library
-(`~/papers` by default): the document (PDF, JATS XML, or arXiv's HTML plus its PDF), a Markdown
-text version (with `<!-- page N -->` markers for PDFs), a JSON metadata sidecar, and a
+(`~/papers` by default): the document (PDF, JATS XML, a book's EPUB, or arXiv's HTML plus its PDF), a
+Markdown text version (with `<!-- page N -->` markers for PDFs, and for EPUBs that keep print page numbers), a JSON metadata sidecar, and a
 `<key>.figures/` folder with an image of each figure and table, linked from the text.
 
 Goal: if a paper is open access or the user has institutional access to it, an
@@ -52,7 +52,8 @@ version for fixes.
 | `browser.py` | Playwright with a persistent profile, `login`, human-check handling |
 | `fetch.py` | the pipeline: candidate order, attempts, browser retries, unfinished human checks, failure reason and hints |
 | `verify.py` | is a document the requested paper: DOI, arXiv id or PMCID, or most title words, on its first pages |
-| `extract.py` | PDF to text (pypdfium2; drops HAL cover pages and watermarks, joins exponents, bookmarks as headings) and JATS to Markdown |
+| `extract.py` | PDF to text (pypdfium2; drops HAL and JSTOR cover pages, watermarks and JSTOR footers, joins exponents, bookmarks as headings), joining a book's chapter PDFs, and JATS to Markdown |
+| `epub.py` | EPUB books: package metadata, the spine's XHTML to Markdown (headings, page markers, formulas as LaTeX, images), the opening text for the download check |
 | `figures.py` | figure and table images: caption-anchored crops (PyMuPDF), whole-page renders (pypdfium2), markers |
 | `html_paper.py` | arXiv's LaTeXML HTML to Markdown (headings, `$LaTeX$`, tables, figure markers) |
 | `markdown.py` | shared by both converters: tables with row and column spans, `^{...}`/`_{...}` scripts |
@@ -86,7 +87,16 @@ Lookups are lazy: Unpaywall and Semantic Scholar are only called if the earlier 
 An ISBN becomes the book's DOI through Crossref (not JSTOR's record when there is another: JSTOR has no
 whole-book PDF). A DOI hosted on several platforms resolves to Crossref's chooser page (co-access, common for
 books); its platforms are tried in order. A book that only comes chapter by chapter fails with a hint to
-`paper chapters`; chapters are not fetched in bulk, on purpose (the user chose this on 11 December 2026).
+`paper chapters` and `--all-chapters`. Chapters are fetched in bulk only with `paper get --all-chapters`
+(on 11 December 2026 the user first chose against bulk fetching, then asked for whole books the same day):
+`Fetcher.get_book` tries the whole book first, then every chapter from the first platform whose first
+chapter with Arabic page numbers comes (front matter is often free where chapters are not), each through
+`get` and so through the same rate limits and download check, and joins them into one PDF stored under the
+book; `source.chapters` keeps the chapters' keys, titles and first pages, for the headings and `rebuild`.
+While the chapters are fetched, a host (or doi.org for a DOI prefix) that refused plain HTTP for one chapter is not
+asked again for the next (`Fetcher._refused_plain`): JSTOR showed scripts a bot check for every chapter.
+For a whole book, an EPUB comes before the PDF: Springer's by URL template (`publishers.EPUB_TEMPLATES`, for
+a DOI Crossref types as a book), any platform's from an EPUB link on the book's page.
 
 After the text is found, figure images: crops from the PDF (for arXiv HTML and bioRxiv XML, from
 the paper's PDF, named as the candidate's `companion`), Europe PMC's zip for open-access PMC
@@ -148,6 +158,17 @@ through the proxy from Annual Reviews and from ScienceDirect (three papers: head
 window).
 The download check (issue #5) finds no mismatch among the 39 papers in the library of 10 October 2026,
 and finds the one known wrong entry.
+
+Whole books, on 11 December 2026 through the Tilburg EZproxy (driving an already open, signed-in browser with
+`cdp_url`): a 2019 Springer book (Kamath et al., 10.1007/978-3-030-14596-5) came as its EPUB (80 MB) and passed the
+download check; its 460 images went to the figures folder and its formulas became LaTeX. `--all-chapters` on "The
+Mind of a Bee": De Gruyter refused its first chapter, so JSTOR's chapters were fetched; after 10 of 18, JSTOR answered
+HTTP 503 and then a human check, and the run stopped with "10 of 18 chapters" as designed. JSTOR had served about 46
+chapter PDFs to that proxy session in two hours (most by scripts outside this tool), so it was likely pushing back on
+volume. Joining was then checked offline on all 18 JSTOR chapter PDFs: 273 pages (18 cover pages left out), 18
+bookmarks (PyMuPDF), no footer or IP address in the text; ibuki's `book2epub.py` made an EPUB of the joined PDF with
+the 18 chapters as parts and no footer in it. Not tried: a whole book joined and stored in one live run, and a
+licensed De Gruyter EPUB.
 
 Not verified:
 - The proxy route for publishers other than IEEE, Annual Reviews, ScienceDirect, Springer (books) and JSTOR
@@ -307,6 +328,23 @@ Not verified:
   through the proxy got chapter PDFs without one. Chapter PDFs came from
   `/stable/pdf/<suffix>.pdf?acceptTC=true` (the parameter accepts JSTOR's terms of use; without it was not
   tried). A JSTOR book has no whole-book PDF.
+
+- EPUBs (11 December 2026, through the Tilburg EZproxy): Springer's book page links "Download book EPUB" at
+  `/download/epub/<doi>.epub` (not for older books: a 2015 one had PDFs only); plain HTTP gets the book page
+  there, the proxied browser the EPUB (80 MB for a 600-page book). De Gruyter Brill links
+  `/document/doi/<doi>/epub?licenseType=restricted`, which goes to `/unauthorizedDownload/` without a licence.
+  Springer writes each formula as MathML whose `annotation-xml` holds an image with the LaTeX as alt text
+  (`$$\mathcal {X}$$`); `epub.py` takes that LaTeX, else converts the MathML, and drops the formula images
+  (1582 images became 460). An EPUB's first zip entry must be `mimetype` (`application/epub+zip`): `is_epub`.
+- JSTOR's PDFs (11 December 2026): a cover page (chapter and book title, stable URL, terms) in front of each,
+  and on every page "This content downloaded from <IP> on <date> UTC / All use subject to
+  https://about.jstor.org/terms", which pdfium glues to the last word of the page ("variThis content ...").
+  The footer names the user's proxy IP, so it is removed from the text (`JSTOR_FOOTER_RE`); the cover page is
+  replaced by "(JSTOR cover page omitted)", and left out when chapters are joined. De Gruyter Brill gives a
+  book's front matter and contents as PDFs without a licence; its chapters it does not.
+- The browser stops at once on a page whose address is `/unauthorizedDownload/` (`html.NOT_LICENSED_RE`): De Gruyter
+  serves AWS WAF's challenge there, and before, a visible window waited `browser.challenge_wait` (120 s) for a person
+  to solve a check whose answer was already known.
 
 ## Next steps
 
