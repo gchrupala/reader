@@ -6,6 +6,12 @@ Changes not yet in a release are listed under "Unreleased".
 
 ## Unreleased
 
+## 0.2.1 (2026-12-11)
+
+- Downloads over plain HTTP stop after `max_download_seconds` (600 s by default, set in the config) in all,
+  however slowly the data arrives; before, only each read had a time limit. `paper config` shows the limit.
+  (Bruno Nicenboim, #20)
+
 ## 0.2.0 (2026-12-11)
 
 Books and book chapters.
