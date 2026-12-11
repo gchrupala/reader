@@ -285,7 +285,10 @@ class Browser:
                     save_session_cookies(self.config, self._ctx.cookies())
                 except Exception:  # the browser crashed or was closed by hand
                     pass
-                self._ctx.close()
+                try:
+                    self._ctx.close()
+                except Exception:  # already gone (TargetClosedError): the window was closed by hand
+                    pass
             if self._pw is not None:
                 self._pw.stop()
         finally:

@@ -1,6 +1,6 @@
 ---
 name: paperreader
-description: Fetch and read research papers with the `paper` CLI. Use when the user wants to read, download, cite, summarize or look up a scientific paper given a DOI, arXiv id, PMID/PMCID, ACL Anthology id, OpenReview id, OSF id, URL or title; when they ask for a paper's section, figures or BibTeX; or when they ask to find papers by keywords.
+description: Fetch and read research papers with the `paper` CLI. Use when the user wants to read, download, cite, summarize or look up a scientific paper or a book (chapter) given a DOI, arXiv id, PMID/PMCID, ACL Anthology id, OpenReview id, OSF id, ISBN, URL or title; when they ask for a paper's section, figures or BibTeX; or when they ask to find papers by keywords.
 ---
 
 # Reading papers with paperreader (command `paper`)
@@ -27,17 +27,25 @@ finds nothing, tell the user; the README of https://github.com/gchrupala/reader 
 | figure and table images | `paper read <id> --figures` |
 | find a DOI by keywords or title | `paper search <words> -n 5` |
 | metadata and candidate locations, no download | `paper resolve <id>` |
+| a book's chapters, with their DOIs | `paper chapters <book id>` |
 | BibTeX | `paper bib <id> ...` |
 | what is in the library | `paper list` |
 | papers that failed and need a person | `paper pending` |
 
 `<id>` is a DOI (`10.1038/nature14539`), `arXiv:1706.03762`, `pmid:17375194`, `PMC1234567`, an ACL
-Anthology id, an OpenReview or OSF id, a URL, an exact title, or a library key. `--json` on `get`,
-`resolve`, `search` and `list` gives machine-readable output.
+Anthology id, an OpenReview or OSF id, an ISBN (`isbn:978-0-691-23624-7`), a URL, an exact title, or a
+library key. `--json` on `get`, `resolve`, `chapters`, `search` and `list` gives machine-readable output.
 
 ## How to work
 
 - For a long paper, read `--sections` first, then the sections you need, rather than the whole text.
+  `--section` also takes a number (`--section 2.4`, `--section 3`).
+- Books: `paper get <book id>` stores the whole book when its platform gives one PDF (Springer, De
+  Gruyter). Its headings come from the PDF's bookmarks, so `--sections` lists the chapters: read
+  those you need. Other platforms (JSTOR, and typically Oxford, Cambridge, Wiley, ...) give a book
+  only chapter by chapter: then `get` fails with a hint, `paper chapters <book id>` lists the chapter DOIs, and you
+  fetch only the chapters you need, each its own library entry. Do not fetch every chapter of a book
+  without the user asking for it.
 - Figures and tables are image files: open them with the Read tool to look at them.
 - Superscripts and subscripts are written `^{...}` and `_{...}` (`10^{−4}`, `K_δ`).
 - Check equations and tables before you rely on them (see below).

@@ -25,7 +25,7 @@ from .models import Paper
 from .pending import Pending
 from .publishers import proxied
 from .ratelimit import QuotaExceeded, RateLimiter
-from .sources import crossref_search, hit_identifier, openalex_search
+from .sources import crossref_chapters, crossref_isbn, crossref_search, hit_identifier, openalex_search
 from .verify import check_record
 
 
@@ -289,7 +289,8 @@ def _select_pages(text: str, pages: str) -> str:
 @click.option("--pages", help="Only these pages, e.g. 1-3,7 (PDF sources).")
 @click.option("--sections", "list_sections", is_flag=True, help="List the section headings, with their pages.")
 @click.option("--section", "wanted", multiple=True,
-              help="Only this section, e.g. Methods (repeatable). Matches the start of a heading.")
+              help="Only this section, e.g. Methods or 2.4 (repeatable). Matches a heading's number or "
+                   "the start of its name.")
 @click.option("--no-refs", is_flag=True, help="Leave out the reference list.")
 @click.option("--figures", "list_figures", is_flag=True, help="List the figure and table images, with their paths.")
 @with_browser_options
@@ -298,8 +299,8 @@ def read(app: App, paper, pages, list_sections, wanted, no_refs, list_figures, b
     """Print a paper's text (fetching it first if needed).
 
     Figures and tables are images next to the text, linked where they appear: open them to
-    look at them. Headings of PDF text are guessed (numbered lines, the usual section names),
-    so --sections shows what --section can find.
+    look at them. Headings of PDF text come from the PDF's bookmarks (books, most LaTeX papers) or
+    are guessed (numbered lines, the usual section names), so --sections shows what --section can find.
     """
     fetcher = _fetcher(app, browser, visible, quiet=True if quiet else False)
     try:
@@ -348,6 +349,42 @@ def resolve(app: App, paper, as_json):
     click.echo("ids: " + "  ".join(p.ids()))
     for c in cands:
         click.echo(f"  {c.source:16} {c.via:7} {c.kind:8} {c.url}" + (f"  [{c.version}]" if c.version else ""))
+
+
+@cli.command()
+@click.argument("book")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_obj
+def chapters(app: App, book, as_json):
+    """List a book's chapters with their DOIs, to fetch the ones you need with `paper get`.
+
+    BOOK is the book's DOI, ISBN, title or library key. Chapters come from Crossref, one list per
+    platform that hosts the book (JSTOR and the publisher's site, say). Some platforms give a book only
+    chapter by chapter.
+    """
+    ident = _identify(app, book)
+    paper = Paper.from_identifier(ident)
+    try:
+        if ident.kind == "isbn":
+            crossref_isbn(app.client, app.config, paper)
+        found = crossref_chapters(app.client, app.config, paper)
+    except (HTTPError, RateLimited, QuotaExceeded) as e:
+        raise click.ClickException(f"Crossref lookup failed: {e}") from e
+    if as_json:
+        click.echo(json.dumps({"book": paper.to_dict(), "chapters": found}, indent=2, ensure_ascii=False))
+        return
+    if not found:
+        why = "no ISBN found for it" if not paper.isbn else "Crossref lists no chapters with its ISBNs"
+        raise click.ClickException(f"no chapters for {book} ({why})")
+    click.echo(f"{paper.title or book}  ({', '.join(paper.isbn)})")
+    platform = None
+    for c in found:
+        if (prefix := c["doi"].split("/")[0]) != platform:
+            platform = prefix
+            click.echo(f"\n  {prefix}:")
+        names = ", ".join(c["authors"][:2]) + (" et al." if len(c["authors"]) > 2 else "")
+        authors = f"  ({names})" if names else ""
+        click.echo(f"  {c['doi']:34} {c['pages'] or '':10} {c['title']}{authors}")
 
 
 @cli.command()

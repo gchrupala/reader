@@ -55,6 +55,10 @@ SESSION_SOURCES = {"input", "publisher"}
 CHECK_HOST_RE = re.compile(r"^(?:bot check(?: at)?|human check at|the window was closed during the human check at)\s*"
                            r"([^\s:]*)")
 
+# Where a platform sends a download the institution has no licence for: De Gruyter Brill's
+# /unauthorizedDownload/<doi>?countDenial=true (11 December 2026, a Princeton UP book shown as "Unlicensed").
+NOT_LICENSED_RE = re.compile(r"/unauthorizedDownload/", re.IGNORECASE)
+
 VERSION_RANK = {"publishedVersion": 0, "acceptedVersion": 1, None: 2, "submittedVersion": 3}
 
 # Metadata for ids that OpenAlex may not know.
@@ -64,6 +68,7 @@ METADATA_LOOKUPS = {
     "pmcid": sources.europepmc_metadata,
     "acl": sources.acl_metadata,
     "openreview": sources.openreview_metadata,
+    "isbn": sources.crossref_isbn,
 }
 
 
@@ -165,6 +170,8 @@ class Fetcher:
         except _AlreadyHave as e:
             return self.library.rename(e.record, key) if key else e.record
         if found is None:
+            if paper.doi and not paper.pub_type:
+                self._lookup(run, sources.crossref)  # is it a book? (one API call, cached)
             raise FetchFailed(paper, run.attempts, self._hints(run), *self._reason(run))
         self._complete_metadata(run)
         self._arxiv_year(run, found)
@@ -419,6 +426,10 @@ class Fetcher:
             note("failed", f"{type(e).__name__}: {str(e).splitlines()[0]}")
             return None
 
+        if NOT_LICENSED_RE.search(urlsplit(r.url).path):
+            # Not a check: the institution's licence does not cover it. Nothing for the browser to retry.
+            note("blocked", f"not licensed: {urlsplit(r.url).hostname} refused the download")
+            return None
         if r.status in BLOCKED_STATUSES or (r.status >= 400 and self._is_check_page(r)):
             check = r.headers.get(CHALLENGE_HEADER)
             page_host = urlsplit(r.url).hostname or host
@@ -481,6 +492,15 @@ class Fetcher:
             if (target := page.refresh_url) and depth < 2:
                 note("page", "redirects to " + target)
                 return self._attempt(run, cand.with_(url=target), depth + 1)
+            if page.locations and depth < 2:
+                # Crossref's chooser: the platforms that host the work, primary first.
+                note("page", "lists " + ", ".join(page.locations))
+                for url in page.locations:
+                    if cand.source == "institution" and not self._is_proxied(url):
+                        url = proxied(self.config, url)
+                    if found := self._attempt(run, cand.with_(url=url, kind="landing"), depth + 1):
+                        return found
+                return None
             note("no-pdf", "page without a PDF link" + (f": {page.title[:80]!r}" if page.title else ""))
             if cand.via == "direct" and self._may_need_session(cand):
                 self._queue_for_browser(run, cand, urlsplit(r.url).hostname)
@@ -724,8 +744,18 @@ class Fetcher:
             return "sign-in needed at the library proxy", via_proxy
         if a := first(lambda a: a.detail.startswith("blocked by Cloudflare")):
             return a.detail.split(" (error")[0].split(";")[0], a.url
-        if a := first(lambda a: CHECK_HOST_RE.match(a.detail)):
+        # Sites whose pages the browser opened after all: a check plain HTTP met there is not why it failed.
+        opened = {_site(urlsplit(a.url).hostname or "") for a in attempts if a.via == "browser"
+                  and (a.outcome in ("page", "no-pdf") or a.detail.startswith("not licensed"))}
+
+        def unpassed_check(a: Attempt) -> bool:
+            m = CHECK_HOST_RE.match(a.detail)
+            return bool(m) and _site(m.group(1) or urlsplit(a.url).hostname or "") not in opened
+
+        if a := first(unpassed_check):
             return f"human check at {CHECK_HOST_RE.match(a.detail).group(1) or urlsplit(a.url).hostname}", a.url
+        if a := first(lambda a: a.detail.startswith("not licensed")):
+            return f"the institution has no licence for it at {a.detail.split(': ')[1].split()[0]}", a.url
         if run.browser_queue and (self._browser_error or not self.use_browser):
             first_queued = run.browser_queue[0]
             if self._may_need_session(first_queued):
@@ -739,6 +769,13 @@ class Fetcher:
 
     def _hints(self, run: _Run) -> list[str]:
         hints = []
+        paper = run.paper
+        if paper.isbn and not paper.doi:
+            hints.append("Crossref knows no DOI for this ISBN, and books are found by DOI: if the library has it, "
+                         "download it yourself and store it with `paper add`")
+        elif paper.pub_type in sources.BOOK_TYPES:
+            hints.append(f"this is a book, and some platforms give it only chapter by chapter: `paper chapters "
+                         f"{paper.ids()[0]}` lists the chapters, to fetch the ones you need")
         blocked = [c for c in run.browser_queue if self._may_need_session(c)]
         if self._browser_error:
             hints.append(self._browser_error)

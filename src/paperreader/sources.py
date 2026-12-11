@@ -9,7 +9,15 @@ from urllib.parse import quote
 from .config import Config
 from .html import PageInfo, parse_page
 from .http import PoliteClient
-from .identifiers import ACL_DOI_PREFIX, ARXIV_NEW_RE, ARXIV_OLD_RE, PMCID_RE, arxiv_base, osf_from_url
+from .identifiers import (
+    ACL_DOI_PREFIX,
+    ARXIV_NEW_RE,
+    ARXIV_OLD_RE,
+    PMCID_RE,
+    arxiv_base,
+    normalize_isbn,
+    osf_from_url,
+)
 from .models import Candidate, Paper
 
 OPENALEX = "https://api.openalex.org/works"
@@ -357,23 +365,44 @@ def _date_year(d: dict | None) -> int | None:
     return parts[0] if parts and isinstance(parts[0], int) else None
 
 
+BOOK_TYPES = ("book", "monograph", "edited-book", "reference-book")
+CHAPTER_TYPES = ("book-chapter", "book-section", "book-part", "reference-entry")
+
+
+def _is_chapter(m: dict) -> bool:
+    """A Crossref record of a part of a book. Wiley types its book chapters "other"."""
+    return m.get("type") in CHAPTER_TYPES or (m.get("type") == "other" and bool(m.get("ISBN")))
+JSTOR_PREFIX = "10.2307/"  # JSTOR gives books chapter by chapter, with no PDF of the whole book
+
+
+def _crossref_authors(m: dict) -> list[str]:
+    people = m.get("author") or m.get("editor") or []  # an edited book has editors only
+    names = [a for a in (" ".join(filter(None, (p.get("given"), p.get("family")))) for p in people) if a]
+    return [n.title() if n.isupper() else n for n in names]  # JSTOR writes "LARS CHITTKA"
+
+
+def _crossref_get(client: PoliteClient, cfg: Config, doi: str) -> dict:
+    params = {"mailto": cfg.email} if cfg.email else None
+    data = client.get_json(f"{CROSSREF}/{quote(doi, safe='/')}", params)
+    return (data or {}).get("message") or {}
+
+
 def crossref(client: PoliteClient, cfg: Config, paper: Paper) -> list[Candidate]:
     """Publication details for citations: type, volume, issue, pages, publisher, and the issue year.
 
     The issue year replaces the year from other sources, which is often the year the article
     appeared online (Child Development 85(3), 2014, was online in 2013). Bibliographies cite the issue.
+    A book gets its ISBNs; a chapter gets the book's title as its venue, and the book's authors or
+    editors when it has none of its own (chapters of a monograph).
     """
     if not paper.doi:
         return []
-    params = {"mailto": cfg.email} if cfg.email else None
-    data = client.get_json(f"{CROSSREF}/{quote(paper.doi, safe='/')}", params)
-    m = (data or {}).get("message") or {}
+    m = _crossref_get(client, cfg, paper.doi)
     if not m:
         return []
-    authors = [" ".join(filter(None, (a.get("given"), a.get("family")))) for a in m.get("author") or []]
     paper.update(
         title=" ".join(((m.get("title") or [""])[0] or "").split()),
-        authors=[a for a in authors if a],
+        authors=_crossref_authors(m),
         venue=(m.get("container-title") or [None])[0],
         pub_type=m.get("type"),
         volume=m.get("volume"),
@@ -381,12 +410,98 @@ def crossref(client: PoliteClient, cfg: Config, paper: Paper) -> list[Candidate]
         pages=m.get("page"),
         publisher=m.get("publisher"),
     )
+    if m.get("type") in BOOK_TYPES:
+        paper.isbn = list(dict.fromkeys(paper.isbn + [i for i in map(normalize_isbn, m.get("ISBN") or []) if i]))
+    if _is_chapter(m):
+        paper.pub_type = "book-chapter"  # for BibTeX's @incollection
+        # OpenAlex names the platform as the venue ("Princeton University Press eBooks"), may number the title
+        # ("2 Seeing in Strange Colors"), and misspells names it matched to the wrong author ("Chıttka").
+        if book := (m.get("container-title") or [None])[-1]:  # Springer: [series, book]
+            paper.venue = book
+        if title := " ".join(((m.get("title") or [""])[0] or "").split()):
+            paper.title = title
+        parent = next((r.get("id") for r in (m.get("relation") or {}).get("is-part-of", [])
+                       if r.get("id-type") == "doi"), None)
+        if m.get("author"):
+            paper.authors = _crossref_authors(m)
+        elif parent and (book_authors := _crossref_get(client, cfg, _strip_url(parent, "doi.org/")).get("author")):
+            paper.authors = _crossref_authors({"author": book_authors})  # a monograph: its author wrote each chapter
     if m.get("type") != "posted-content":  # a preprint's "issue" year means nothing
         issue = (m.get("journal-issue") or {}).get("published-print")
         year = _date_year(m.get("published-print")) or _date_year(issue) or _date_year(m.get("issued"))
         if year:
             paper.year = year
     return []
+
+
+def _crossref_by_isbn(client: PoliteClient, cfg: Config, isbns: list[str], kind: str) -> list[dict]:
+    """Crossref records that carry any of these ISBNs: the book ("book", any book type) or its chapters."""
+    filters = [f"isbn:{i}" for i in isbns] + ([f"type:{t}" for t in BOOK_TYPES] if kind == "book" else [])
+    params = {"filter": ",".join(filters), "rows": "1000",
+              "select": "DOI,type,title,author,editor,ISBN,page,publisher,issued,container-title"}
+    if cfg.email:
+        params["mailto"] = cfg.email
+    data = client.get_json(CROSSREF, params, ttl=7 * 86400) or {}
+    return list((data.get("message") or {}).get("items") or [])
+
+
+def crossref_isbn(client: PoliteClient, cfg: Config, paper: Paper) -> list[Candidate]:
+    """A book's DOI and details from its ISBN. Of several platforms' records, not JSTOR's: it has no whole-book PDF
+    (the other platform's DOI often leads to JSTOR as well, through Crossref's chooser)."""
+    if paper.doi or not paper.isbn:
+        return []
+    isbns, books = list(paper.isbn), []
+    for _ in range(2):  # the print ISBN may be on one platform's record only; its other ISBNs find the rest
+        books = _crossref_by_isbn(client, cfg, isbns, "book")
+        more = list(dict.fromkeys(isbns + [i for b in books for i in map(normalize_isbn, b.get("ISBN") or []) if i]))
+        if more == isbns:
+            break
+        isbns = more
+    if not books:
+        return []
+    m = min(books, key=lambda b: (b.get("DOI", "").lower().startswith(JSTOR_PREFIX), b.get("DOI", "")))
+    paper.update(
+        doi=m.get("DOI"),
+        title=" ".join(((m.get("title") or [""])[0] or "").split()),
+        authors=_crossref_authors(m),
+        year=_date_year(m.get("issued")),
+        pub_type=m.get("type"),
+        publisher=m.get("publisher"),
+    )
+    paper.isbn = isbns
+    return []
+
+
+def _first_page(pages: str | None) -> tuple[int, int]:
+    """Sort key for a page range: front matter in Roman numerals first, then by number."""
+    first = (pages or "").split("-")[0].strip().lower()
+    if first.isdigit():
+        return 1, int(first)
+    roman = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
+    if first and all(c in roman for c in first):
+        values = [roman[c] for c in first]
+        return 0, sum(-v if v < w else v for v, w in zip(values, values[1:] + [0], strict=True))
+    return 2, 0
+
+
+def crossref_chapters(client: PoliteClient, cfg: Config, paper: Paper) -> list[dict]:
+    """The chapters of a book, from Crossref by its ISBNs, in page order: one list per platform (DOI prefix)."""
+    if not paper.isbn:
+        crossref(client, cfg, paper)
+    if not paper.isbn:
+        return []
+    out = []
+    for m in _crossref_by_isbn(client, cfg, paper.isbn, "chapter"):
+        if not _is_chapter(m):
+            continue
+        out.append({
+            "doi": (m.get("DOI") or "").lower(),
+            "title": " ".join(((m.get("title") or [""])[0] or "").split()),
+            "pages": m.get("page"),
+            "authors": _crossref_authors(m),
+        })
+    return sorted(out, key=lambda c: (c["doi"].split("/")[0] != (paper.doi or "").split("/")[0],
+                                      c["doi"].split("/")[0], _first_page(c["pages"]), c["doi"]))
 
 
 # --- arXiv ------------------------------------------------------------------------------------

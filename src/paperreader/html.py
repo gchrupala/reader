@@ -16,6 +16,7 @@ class PageInfo:
     title: str | None = None  # <title>
     meta: dict[str, list[str]] = field(default_factory=dict)
     pdf_links: list[str] = field(default_factory=list)  # <link rel=alternate type=application/pdf>
+    locations: list[str] = field(default_factory=list)  # the platforms a Crossref chooser page lists
 
     def first(self, name: str) -> str | None:
         values = self.meta.get(name)
@@ -109,7 +110,20 @@ def parse_page(html: str, url: str) -> PageInfo:
         info.pdf_links.append(unescape(m.group(1)))
     if pdf := _sciencedirect_pdf(html):
         info.pdf_links.append(pdf)
+    if is_chooser(url):
+        info.locations = [unescape(u) for u in CHOOSER_LINK_RE.findall(html)]
     return info
+
+
+# A DOI that several platforms host (a book on the publisher's site and on JSTOR, say) resolves to
+# Crossref's chooser page, which links to each of them, the primary one first. Through EZproxy its
+# host is chooser-crossref-org.<proxy>.
+CHOOSER_LINK_RE = re.compile(r"""<div class="resource-line">(?:(?!</div>).)*?<a\b[^>]*\bhref=["']([^"']+)""", re.DOTALL)
+
+
+def is_chooser(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    return host == "chooser.crossref.org" or host.startswith("chooser-crossref-org.")
 
 
 def _sciencedirect_pdf(html: str) -> str | None:
@@ -158,6 +172,7 @@ CHALLENGE_MARKERS = (
     "captcha-delivery.com",  # DataDome
     "/_fs-ch-",  # proof-of-work interstitial used by e.g. PMC
     "__identity_pow",  # PMC's newer proof-of-work page; a browser solves it by itself
+    "window.gokuprops",  # AWS WAF's JavaScript challenge (De Gruyter Brill's downloads); it reloads when solved
 )
 
 

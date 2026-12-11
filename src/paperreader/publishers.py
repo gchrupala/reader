@@ -20,6 +20,9 @@ PDF_TEMPLATES: dict[str, str] = {
     "10.1073": "https://www.pnas.org/doi/pdf/{doi}",  # PNAS
     "10.1126": "https://www.science.org/doi/pdf/{doi}",  # Science
     "10.3389": "https://www.frontiersin.org/articles/{doi}/pdf",  # Frontiers
+    # JSTOR: articles and book chapters (a book itself has no PDF). acceptTC=true accepts JSTOR's terms of
+    # use; book chapters came this way through the proxy on 11 December 2026.
+    "10.2307": "https://www.jstor.org/stable/pdf/{suffix}.pdf?acceptTC=true",
 }
 
 ELSEVIER_PREFIX = "10.1016"
