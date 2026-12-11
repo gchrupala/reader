@@ -32,14 +32,15 @@ import httpx
 from . import sources
 from .browser import CHALLENGE_HEADER, SIGN_IN, Browser, BrowserUnavailable, CheckAbandoned, display_available
 from .config import Config
-from .epub import epub_to_text, is_epub
-from .extract import is_pdf, jats_to_text, join_pdfs, pdf_info, pdf_pages, pdf_to_text, with_bookmarks
-from .figures import MARKER_RE, FigureSpec, caption_label, figure_line, image_line, pdf_figures, with_page_figures
+from .epub import is_epub
+from .extract import is_pdf, jats_to_text, join_pdfs, pdf_info, with_bookmarks
+from .figures import MARKER_RE, FigureSpec, caption_label, figure_line, image_line, pdf_figures
 from .html import NOT_LICENSED_RE, cloudflare_error, looks_like_challenge, parse_page
 from .html_paper import html_to_markdown, is_latexml
 from .http import CloudflareBlocked, HTTPError, PoliteClient, RateLimited, Response, TooLarge
 from .identifiers import Identifier
 from .library import Library, Record
+from .local import document_text
 from .models import Attempt, Candidate, Paper
 from .publishers import elsevier_candidates, is_book, proxied, proxy_host, publisher_candidates, publisher_epub_url
 from .ratelimit import QuotaExceeded
@@ -728,18 +729,9 @@ class Fetcher:
     def _store(self, run: _Run, found: Found, key: str | None = None) -> Record:
         paper = run.paper
         files: dict[str, bytes] = {}
-        if found.fmt == "pdf":
-            pages = pdf_pages(found.content)
-            figures = pdf_figures(found.content, pages)
-            text = pdf_to_text(found.content, with_page_figures(pages, figures), outline=found.outline)
-            files = {f.name: f.png for f in figures}
-            if not paper.title:
-                paper.update(title=pdf_info(found.content)["title"])
-            if len("".join(pages)) < 200:
-                text += "\n\n(No text layer found: this PDF is probably a scan.)"
-        elif found.fmt == "epub":
-            text, meta, files = epub_to_text(found.content)  # the EPUB's own images are the figures
-            paper.update(**meta)
+        if found.fmt in ("pdf", "epub"):
+            text, files, meta = document_text(found.content, found.fmt, outline=found.outline)
+            paper.update(**meta)  # fills only what the metadata lookups left empty
         else:
             if found.fmt == "xml":
                 text, meta, specs = jats_to_text(found.content)

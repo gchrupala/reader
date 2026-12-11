@@ -21,6 +21,7 @@ from .fetch import Fetcher, FetchFailed
 from .http import Cache, HTTPError, PoliteClient, RateLimited
 from .identifiers import DOI_RE, UnrecognizedIdentifier, normalize_doi, parse
 from .library import Library, Record
+from .local import looks_like_file, read_local
 from .models import Paper
 from .pending import Pending
 from .publishers import proxied
@@ -279,6 +280,15 @@ def _print_figures(text: str) -> None:
         click.echo("no figure or table images")
 
 
+def _is_identifier(text: str) -> bool:
+    """A DOI, arXiv id, URL, ... (`10.1234/abc.pdf` is a DOI, not a file name). Parsing is local."""
+    try:
+        parse(text)
+    except UnrecognizedIdentifier:
+        return False
+    return True
+
+
 def _select_pages(text: str, pages: str) -> str:
     wanted: set[int] = set()
     for part in pages.split(","):
@@ -303,20 +313,32 @@ def _select_pages(text: str, pages: str) -> str:
 def read(app: App, paper, pages, list_sections, wanted, no_refs, list_figures, browser, visible, quiet):
     """Print a paper's text (fetching it first if needed).
 
+    PAPER can also be a local PDF or EPUB file (a manuscript, say): it is converted on this machine
+    without any network request and without adding it to the library.
+
     Figures and tables are images next to the text, linked where they appear: open them to
     look at them. Headings of PDF text come from the PDF's bookmarks (books, most LaTeX papers) or
     are guessed (numbered lines, the usual section names), so --sections shows what --section can find.
     """
-    fetcher = _fetcher(app, browser, visible, quiet=True if quiet else False)
-    try:
-        rec = fetcher.get(_identify(app, paper))
-    except FetchFailed as e:
-        for h in e.hints:
-            _err(f"hint: {h}")
-        raise click.ClickException(str(e)) from e
-    finally:
-        fetcher.close()
-    text = _absolute_figures(app, rec.text_path.read_text())
+    if (path := Path(paper).expanduser()).is_file():
+        try:
+            text = read_local(path, app.config.state_dir).read_text()
+        except ValueError as e:
+            raise click.UsageError(str(e)) from e
+    elif looks_like_file(paper) and not _is_identifier(paper):
+        # Not a title to search for: a mistyped file name would otherwise go to a search engine.
+        raise click.UsageError(f"no such file: {paper}")
+    else:
+        fetcher = _fetcher(app, browser, visible, quiet=True if quiet else False)
+        try:
+            rec = fetcher.get(_identify(app, paper))
+        except FetchFailed as e:
+            for h in e.hints:
+                _err(f"hint: {h}")
+            raise click.ClickException(str(e)) from e
+        finally:
+            fetcher.close()
+        text = _absolute_figures(app, rec.text_path.read_text())
     if pages:
         text = _select_pages(text, pages)
     if list_figures:

@@ -6,6 +6,11 @@ Changes not yet in a release are listed under "Unreleased".
 
 ## Unreleased
 
+- `paper read FILE` reads a local PDF or EPUB, such as a manuscript under review, with all the options of
+  `paper read`. It makes no network requests and does not add the file to the library; the text and figures are
+  kept in a cache in the state directory (the 50 files read most recently). A path that does not exist is
+  reported as missing instead of being searched for as a title (#21).
+
 ## 0.3.0 (2026-12-11)
 
 Whole books.

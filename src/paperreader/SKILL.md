@@ -25,6 +25,7 @@ finds nothing, tell the user; the README of https://github.com/gchrupala/reader 
 | list headings, one section, no references | `paper read <id> --sections`, `--section Methods`, `--no-refs` |
 | some pages only (PDFs) | `paper read <id> --pages 1-3` |
 | figure and table images | `paper read <id> --figures` |
+| a local PDF or EPUB (no network requests, not added to the library) | `paper read ./file.pdf` (same options) |
 | find a DOI by keywords or title | `paper search <words> -n 5` |
 | metadata and candidate locations, no download | `paper resolve <id>` |
 | a book's chapters, with their DOIs | `paper chapters <book id>` |
