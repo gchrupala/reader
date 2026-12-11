@@ -1,0 +1,30 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org/). Before 1.0, the minor number (0.x.0) goes up
+for new features, new commands and changes to how papers are stored; the patch number (0.x.y) for fixes.
+Changes not yet in a release are listed under "Unreleased".
+
+## Unreleased
+
+## 0.2.0 (2026-12-11)
+
+Books and book chapters.
+
+- An ISBN works as an identifier (`isbn:978-0-691-23624-7`, or a bare ISBN-10 or ISBN-13); Crossref gives
+  the book's DOI. A book's ISBNs are ids the library matches on.
+- A DOI hosted on several platforms (Crossref's chooser page, common for books) leads to each platform in turn.
+- `paper chapters BOOK` lists a book's chapters with their DOIs, per platform. A book that only comes chapter
+  by chapter fails with a hint to it.
+- Chapters get the book title as venue and the book's authors from Crossref.
+- A download the institution has no licence for (De Gruyter) is reported as such.
+- A PDF's bookmarks become the headings of its text; `paper read --section` also takes a number (`2.4`).
+- JSTOR PDFs (articles and book chapters).
+- `paper --version`.
+- Fixed: a run crashed when the browser window had been closed by hand during a check.
+
+## 0.1.0
+
+The state of the tool before versions were numbered (main at 6c8993b, 11 December 2026): `paper get`, `read`,
+`figures`, `add`, `bib`, `pending`, `resolve`, `search`, `list`, `verify`, `login`, `usage`,
+`install-browser`, `install-skill` and `config`; open repositories, open-access copies, the publisher and the
+institution's proxy in a browser; figure and table images; the download check.

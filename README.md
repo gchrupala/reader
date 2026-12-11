@@ -131,7 +131,7 @@ To reuse the logins of your everyday Chrome instead, start it with
 Many publisher sites sit behind Cloudflare or similar checks that reject scripts.
 The tool deals with them like this:
 
-- Plain HTTP requests identify themselves honestly (`paperreader/0.1 (+repo; mailto:you)`).
+- Plain HTTP requests identify themselves honestly (`paperreader/<version> (+repo; mailto:you)`).
   Some publishers serve PDFs to that but block clients that pretend to be a browser.
 - The browser fallback is a real browser. In the default `mode = "auto"` it runs
   headless, and when a site shows a human check it opens a visible window and waits

@@ -1,6 +1,6 @@
 [project]
 name = "paperreader"
-version = "0.1.0"
+dynamic = ["version"]  # from src/paperreader/__init__.py
 description = "Fetch and read research papers politely: open-access sources first, institutional access through your own browser session."
 readme = "README.md"
 license = "MIT"
@@ -27,6 +27,9 @@ dev = ["pytest>=8"]
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/paperreader/__init__.py"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

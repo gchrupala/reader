@@ -27,6 +27,17 @@ uv run paper --help
 Tests marked `network` hit real servers and are deselected by default; `uv run pytest -m network`
 runs the real papers from `docs/literature-review-use-case.md` (no browser, your config, a temporary library).
 
+## Versions and releases
+
+The version is written once, in `src/paperreader/__init__.py` (`pyproject.toml` reads it from there; it is also
+in the User-Agent and `paper --version`). `CHANGELOG.md` says what each version changed, under semantic
+versioning: before 1.0, a new minor version for features, commands or a changed storage format, a patch
+version for fixes.
+- A PR that changes behaviour adds a line under "Unreleased" in `CHANGELOG.md`; it does not change the version
+  (concurrent PRs would conflict).
+- A release is a commit on main that turns "Unreleased" into `## X.Y.Z (date)` and sets `__version__`,
+  followed by `uv lock` and an annotated tag `vX.Y.Z` pushed to GitHub. Release when the user asks.
+
 ## Layout
 
 | module | role |

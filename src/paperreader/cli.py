@@ -11,8 +11,8 @@ from pathlib import Path
 
 import click
 
+from . import __version__, sections
 from . import config as config_mod
-from . import sections
 from .bibtex import bibtex
 from .browser import BrowserUnavailable
 from .browser import login as browser_login
@@ -102,12 +102,13 @@ def _summary(rec: Record) -> str:
 
 @click.group()
 @click.option("--config", "config_path", type=click.Path(path_type=Path), help="Config file to use.")
+@click.version_option(__version__, prog_name="paper")
 @click.pass_context
 def cli(ctx, config_path):
     """Fetch research papers politely and turn them into readable text.
 
     Papers are identified by DOI, arXiv id, PMID, PMCID, ACL Anthology id,
-    OpenReview id or URL, e.g. 10.18653/v1/2020.acl-main.1, arXiv:1706.03762.
+    OpenReview id, OSF id, ISBN or URL, e.g. 10.18653/v1/2020.acl-main.1, arXiv:1706.03762.
     """
     try:
         ctx.obj = App(config_path)
